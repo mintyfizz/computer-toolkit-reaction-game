@@ -47,7 +47,7 @@
 <text x="186" y="594" font-family="DejaVu Sans,Arial,sans-serif" font-size="17" font-weight="400" fill="#193a42">LCD pin 14 · D7</text>
 <line x1="44" y1="603" x2="477" y2="603" stroke="#e2e8e4"/>
 <text x="46" y="626" font-family="DejaVu Sans Mono,monospace" font-size="18" font-weight="700" fill="#15665c">D10</text>
-<text x="186" y="626" font-family="DejaVu Sans,Arial,sans-serif" font-size="17" font-weight="400" fill="#6b7274">Unassigned¹</text>
+<text x="186" y="626" font-family="DejaVu Sans,Arial,sans-serif" font-size="17" font-weight="400" fill="#193a42">Empty</text>
 <line x1="44" y1="635" x2="477" y2="635" stroke="#e2e8e4"/>
 <text x="46" y="658" font-family="DejaVu Sans Mono,monospace" font-size="18" font-weight="700" fill="#15665c">D11</text>
 <text x="186" y="658" font-family="DejaVu Sans,Arial,sans-serif" font-size="17" font-weight="400" fill="#193a42">LCD pin 6 · E</text>
@@ -130,7 +130,7 @@
 <line x1="529" y1="800" x2="994" y2="800" stroke="#e2e8e4"/>
 <text x="531" y="825" font-family="DejaVu Sans Mono,monospace" font-size="17" font-weight="400" fill="#596970">15</text>
 <text x="586" y="825" font-family="DejaVu Sans Mono,monospace" font-size="17" font-weight="700" fill="#15665c">A / LED+</text>
-<text x="691" y="825" font-family="DejaVu Sans,Arial,sans-serif" font-size="18" font-weight="400" fill="#193a42">5V via current limiting²</text>
+<text x="691" y="825" font-family="DejaVu Sans,Arial,sans-serif" font-size="18" font-weight="400" fill="#193a42">5V via current limiting¹</text>
 <line x1="529" y1="837" x2="994" y2="837" stroke="#e2e8e4"/>
 <text x="531" y="862" font-family="DejaVu Sans Mono,monospace" font-size="17" font-weight="400" fill="#596970">16</text>
 <text x="586" y="862" font-family="DejaVu Sans Mono,monospace" font-size="17" font-weight="700" fill="#15665c">K / LED−</text>
@@ -143,8 +143,7 @@
 <text x="35" y="1090" font-family="DejaVu Sans,Arial,sans-serif" font-size="17" font-weight="400" fill="#193a42">USB uses D0/D1. The game uses no external jumper on 3.3V, VIN, RESET, IOREF, AREF,</text>
 <text x="35" y="1117" font-family="DejaVu Sans,Arial,sans-serif" font-size="17" font-weight="400" fill="#193a42">SDA/SCL or the programming headers. SDA/SCL duplicate A4/A5 on the Uno R3.</text>
 <line x1="34" y1="1134" x2="1006" y2="1134" stroke="#a4b8af"/>
-<text x="34" y="1160" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#596970">¹ You reported a blue jumper on D10. Neither sketch assigns D10. Trace that jumper with power off.</text>
-<text x="34" y="1184" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#596970">² Use the backlight current limiting specified for your LCD. Some modules have an onboard resistor.</text>
-<text x="34" y="1208" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#596970">Source: ReactionGame_arduino_r0965312.ino (Canvas, Dec 2025) and your A1 update.</text>
-<text x="34" y="1232" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#596970">Signal assignments come from the code. Supply, contrast and backlight connections show standard wiring.</text>
+<text x="34" y="1160" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#596970">¹ Use the backlight current limiting specified for your LCD. Some modules have an onboard resistor.</text>
+<text x="34" y="1184" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#596970">Source: ReactionGame_arduino_r0965312.ino (Canvas, Dec 2025) and your A1 update.</text>
+<text x="34" y="1208" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#596970">Signal assignments come from the code. Supply, contrast and backlight connections show standard wiring.</text>
 </svg>
