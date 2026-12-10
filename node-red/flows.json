@@ -1,0 +1,221 @@
+[
+  {
+    "id": "rg_flow",
+    "type": "tab",
+    "label": "Reaction game",
+    "disabled": false,
+    "info": "Receive newline-delimited Arduino data at 9600 baud, update game scores and display the raw serial stream."
+  },
+  {
+    "id": "rg_serial",
+    "type": "serial in",
+    "z": "rg_flow",
+    "name": "Uno · 9600 baud",
+    "x": 150,
+    "y": 80,
+    "wires": [
+      [
+        "rg_state"
+      ]
+    ],
+    "serial": "rg_port"
+  },
+  {
+    "id": "rg_status",
+    "type": "status",
+    "z": "rg_flow",
+    "name": "USB port status",
+    "x": 150,
+    "y": 140,
+    "wires": [
+      [
+        "rg_state"
+      ]
+    ],
+    "scope": [
+      "rg_serial"
+    ]
+  },
+  {
+    "id": "rg_init",
+    "type": "inject",
+    "z": "rg_flow",
+    "name": "Initialize scoreboard",
+    "x": 160,
+    "y": 200,
+    "wires": [
+      [
+        "rg_state"
+      ]
+    ],
+    "props": [
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "topic": "initialize",
+    "once": true,
+    "onceDelay": 0.25,
+    "repeat": "",
+    "crontab": ""
+  },
+  {
+    "id": "rg_state",
+    "type": "function",
+    "z": "rg_flow",
+    "name": "Read events and update scores",
+    "x": 450,
+    "y": 140,
+    "wires": [
+      [
+        "rg_panel"
+      ]
+    ],
+    "func": "const state = context.get(\"scoreboard\") || {\n    connection: \"Waiting for Uno\", connected: false, lastLineAt: null, raw: [],\n    rounds: [], totalRounds: 0, totalMs: 0, bestMs: null, lightHistory: [], falseStarts: 0, light: null, sound: null, finished: false, room: null, covered: null\n};\n\nfunction resetScores() {\n    state.finished = false;\n    state.rounds = [];\n    state.totalRounds = 0;\n    state.totalMs = 0;\n    state.bestMs = null;\n    state.falseStarts = 0;\n}\n\nfunction round(milliseconds, player) {\n    if (Number.isSafeInteger(milliseconds) && milliseconds > 0) {\n        state.rounds.push({ ms: milliseconds, player: player || \"\", time: Date.now() });\n        if (state.rounds.length > 5) state.rounds.shift();\n        state.totalRounds++;\n        state.totalMs += milliseconds;\n        state.bestMs = state.bestMs === null ? milliseconds : Math.min(state.bestMs, milliseconds);\n    }\n}\n\nfunction light(raw) {\n    if (!Number.isInteger(raw) || raw < 0 || raw > 1023) return;\n    state.light = raw;\n    state.lightHistory.push(raw);\n    if (state.lightHistory.length > 40) state.lightHistory.shift();\n}\n\nfunction acceptLine(text) {\n    if (text.startsWith(\"{\")) {\n        let data;\n        try { data = JSON.parse(text); } catch { return; }\n        if (!data || typeof data !== \"object\") return;\n        switch (data.event) {\n            case \"light\": light(data.raw); break;\n            case \"round\": round(data.reaction_ms, typeof data.player === \"string\" ? data.player.slice(0, 20) : \"\"); break;\n            case \"false_start\": state.falseStarts++; break;\n            case \"game_end\": state.finished = true; break;\n            case \"game_start\": resetScores(); break;\n        }\n        return;\n    }\n    let match = /^LIGHT\\s*:\\s*(\\d+)$/i.exec(text);\n    if (match) { light(Number(match[1])); return; }\n    match = /^SOUND\\s*:\\s*(\\d+)$/i.exec(text);\n    if (match) {\n        const value = Number(match[1]);\n        if (value >= 0 && value <= 1023) state.sound = value;\n        return;\n    }\n    match = /^PLAYER\\s*:\\s*([12]),\\s*TIME\\s*:\\s*(\\d+)(?:,\\s*SCORES\\s*:\\s*\\d+\\s*,\\s*\\d+)?$/i.exec(text);\n    if (match) { round(Number(match[2]), \"P\" + match[1]); return; }\n    match = /^P1\\s*:\\s*(\\d+)\\s*,\\s*P2\\s*:\\s*(\\d+)$/i.exec(text);\n    if (match) { round(Number(match[1]), \"P1\"); round(Number(match[2]), \"P2\"); return; }\n    if (/^(FALSE_START|TOO EARLY!?)$/i.test(text)) state.falseStarts++;\n    if (/^GAME_START$/i.test(text)) resetScores();\n}\n\nif (msg.status) {\n    state.connected = msg.status.fill === \"green\";\n    state.connection = state.connected ? \"Port connected\" : \"Waiting for Uno\";\n    if (!state.connected) { state.light = null; state.sound = null; }\n} else if (msg.topic === \"control\") {\n    if (msg.payload === \"new\") resetScores();\n    if (state.connected && state.light !== null) {\n        if (msg.payload === \"room\") state.room = state.light;\n        if (msg.payload === \"covered\") state.covered = state.light;\n    }\n} else if (msg.topic !== \"initialize\") {\n    const text = String(msg.payload).trim().slice(0, 480);\n    if (!text) return null;\n    state.connected = true;\n    state.connection = \"Port connected\";\n    state.lastLineAt = Date.now();\n    state.raw.push(text);\n    if (state.raw.length > 40) state.raw.shift();\n    acceptLine(text);\n}\ncontext.set(\"scoreboard\", state);\nreturn {payload: state};\n",
+    "outputs": 1,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "rg_panel",
+    "type": "ui-template",
+    "z": "rg_flow",
+    "name": "Reaction timer",
+    "x": 740,
+    "y": 140,
+    "wires": [
+      [
+        "rg_controls"
+      ]
+    ],
+    "group": "rg_group",
+    "ui": "",
+    "page": "",
+    "order": 1,
+    "width": "12",
+    "height": "0",
+    "head": "",
+    "format": "<template>\n  <div class=\"rg\">\n    <div class=\"rg-head\"><h1>Reaction timer</h1><span class=\"rg-status\"><i :class=\"{online:s.connected}\"></i>{{ s.connection }}</span></div>\n    <div class=\"rg-grid\">\n      <section class=\"rg-round\">\n        <h2>{{ s.finished ? 'Game finished' : 'Latest reaction' }}</h2>\n        <div class=\"rg-time\">{{ latest ? latest.ms : '—' }} <small>ms</small></div>\n        <div class=\"rg-stats\"><span>Best <b>{{ best }}</b></span><span>Average <b>{{ average }}</b></span><span>False starts <b>{{ s.falseStarts }}</b></span></div>\n      </section>\n      <section><h2>Ambient light</h2>\n        <div class=\"rg-light\"><strong>{{ s.light === null ? '—' : s.light }}</strong> / 1023 <span>{{ volts }}</span></div>\n        <meter min=\"0\" max=\"1023\" :value=\"s.light ?? 0\" aria-label=\"Raw light sensor reading\"></meter>\n        <div v-if=\"s.lightHistory.length\" class=\"rg-trend\" role=\"img\" aria-label=\"Recent light readings, ranging from zero to 1023\"><i v-for=\"(sample,i) in s.lightHistory\" :key=\"i\" :style=\"{height:(2+98*sample/1023)+'%'}\"></i></div>\n        <p class=\"rg-light-status\" :class=\"{ dim: lightState === 'Low light' }\" role=\"status\">{{ lightState }}</p>\n        <div class=\"rg-actions\"><button :disabled=\"!canCalibrate\" @click=\"control('room')\">Set room light</button><button :disabled=\"!canCalibrate\" @click=\"control('covered')\">Set covered</button></div>\n      </section>\n      <section class=\"rg-sound\"><h2>Sound sensor · A1</h2>\n        <div class=\"rg-light\"><strong>{{ s.sound ?? '—' }}</strong> / 1023</div>\n        <meter min=\"0\" max=\"1023\" :value=\"s.sound ?? 0\" aria-label=\"Microphone peak-to-peak signal\"></meter>\n        <p class=\"rg-muted\">{{ s.sound == null ? 'Waiting for a microphone reading' : 'Peak-to-peak signal in ADC counts' }}</p>\n      </section>\n      <section class=\"rg-history\"><div class=\"rg-title\"><h2>Last five reactions</h2><button @click=\"control('new')\" :disabled=\"!s.rounds.length && !s.falseStarts\">Reset scores</button></div>\n        <p v-if=\"!s.rounds.length\" class=\"rg-muted\">Play a round to see its time here.</p>\n        <ol v-else><li v-for=\"(r,i) in recent\" :key=\"i\"><span>R{{ s.totalRounds - recent.length + i + 1 }} {{ r.player }}</span><div class=\"rg-track\"><div :style=\"{width:(100*r.ms/maxRecent)+'%'}\"></div></div><b>{{ r.ms }} ms</b></li></ol>\n      </section>\n      <section class=\"rg-log\"><h2>Serial monitor <small>9600 baud</small></h2>\n        <p class=\"rg-muted\" v-if=\"!s.raw.length\">Waiting for the first line from the Uno.</p>\n        <pre v-else tabindex=\"0\" aria-label=\"Recent serial lines, newest first\">{{ [...s.raw].reverse().join('\\n') }}</pre>\n      </section>\n    </div>\n  </div>\n</template>\n\n<script>\nexport default {\n  computed: {\n    s() { return this.msg?.payload || {connection:'Waiting for Uno', connected:false, rounds:[], totalRounds:0, totalMs:0, bestMs:null, lightHistory:[], falseStarts:0, light:null, sound:null, finished:false, room:null, covered:null, raw:[]}; },\n    latest() { return this.s.rounds.at(-1); },\n    recent() { return this.s.rounds.slice(-5); },\n    maxRecent() { return Math.max(1,...this.recent.map(r=>r.ms)); },\n    best() { return this.latest ? this.s.bestMs+' ms' : '—'; },\n    average() { return this.latest ? Math.round(this.s.totalMs/this.s.totalRounds)+' ms' : '—'; },\n    volts() { return this.s.light === null ? '' : '≈ '+(this.s.light*5/1023).toFixed(2)+' V'; },\n    canCalibrate() { return this.s.connected && this.s.light !== null; },\n    lightState() {\n      const {light,room,covered} = this.s;\n      if (light === null) return 'Waiting for a light reading';\n      if (room === null || covered === null) return 'Record room light, then cover the sensor and record again.';\n      if (Math.abs(room-covered) < 10) return 'Readings too close. Repeat calibration with more contrast.';\n      return Math.abs(light-covered) < Math.abs(light-room) ? 'Low light' : 'Room light';\n    }\n  },\n  methods: { control(action) { this.send({topic:'control',payload:action}); } }\n}\n</script>\n\n<style>\n.rg{font-family:system-ui,sans-serif;color:#142f3a;max-width:1180px;margin:0 auto;width:100%;padding:clamp(12px,3vw,32px);background:#f2f6f5}\n.rg-head,.rg-title,.rg-stats,.rg-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}\n.rg-head{margin-bottom:20px}.rg h1{font-size:clamp(24px,4vw,36px);line-height:1.15;letter-spacing:-.04em;margin:0}.rg-status{display:flex;align-items:center;gap:8px;font-size:14px}.rg-status i{width:9px;height:9px;border-radius:50%;background:#73858b}.rg-status i.online{background:#08775d}\n.rg-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.rg section{background:white;border:1px solid #d5e0dc;border-radius:12px;padding:20px;min-width:0}.rg h2{margin:0 0 12px;font-size:17px;font-weight:650}.rg h2 small{font-size:12px;color:#516871;font-weight:500;float:right}\n.rg section.rg-round{background:#123b40;color:#f2fbf6}.rg-time{font-size:clamp(52px,7vw,80px);font-weight:650;line-height:1.05;font-variant-numeric:tabular-nums;letter-spacing:-.055em}.rg-time small{font-size:22px;letter-spacing:0;font-weight:400}.rg-stats{justify-content:flex-start;gap:22px;margin-top:18px;font-size:13px;color:#c5dedc}.rg-stats b{display:block;color:white;font-size:19px}\n.rg-light strong{font-size:28px}.rg-light span{float:right;color:#45616a}.rg meter{width:100%;height:18px;margin:6px 0;accent-color:#007d6c}.rg-light-status,.rg-muted{font-size:14px;color:#49616a;margin:5px 0 10px}.rg .dim{color:#8e4200;font-weight:700}.rg-actions{justify-content:flex-start;gap:8px}\n.rg-trend{display:flex;align-items:flex-end;gap:2px;height:26px;margin:2px 0 6px}.rg-trend i{width:calc(100% / 40);background:#478e80}.rg button{border:1px solid #abc4bf;border-radius:6px;background:#f9fcfb;color:#204950;padding:5px 10px;font-size:13px;cursor:pointer}.rg button:disabled{opacity:.5;cursor:default}.rg button:focus-visible{outline:2px solid #08795e}.rg-title h2{margin:0}.rg li{display:grid;grid-template-columns:65px 1fr 80px;gap:10px;align-items:center;font-size:13px;margin:10px 0}.rg ol{list-style:none;padding:0}.rg li b{text-align:right;font-variant-numeric:tabular-nums}.rg-track{height:8px;border-radius:5px;background:#e6eeea}.rg-track div{height:100%;border-radius:5px;background:#168578}\n.rg pre{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:210px;overflow:auto;background:#f5f8f7;border-radius:6px;padding:10px}.rg-history .rg-muted{margin-top:15px}\n@media(max-width:700px){.rg-grid{grid-template-columns:1fr}.rg section{padding:15px}}\n</style>\n",
+    "templateScope": "local",
+    "storeOutMessages": false,
+    "passthru": false,
+    "resendOnRefresh": false
+  },
+  {
+    "id": "rg_controls",
+    "type": "switch",
+    "z": "rg_flow",
+    "name": "Dashboard controls only",
+    "x": 455,
+    "y": 290,
+    "wires": [
+      [
+        "rg_state"
+      ]
+    ],
+    "property": "topic",
+    "propertyType": "msg",
+    "rules": [
+      {
+        "t": "eq",
+        "v": "control",
+        "vt": "str"
+      }
+    ],
+    "checkall": "true",
+    "repair": false,
+    "outputs": 1
+  },
+  {
+    "id": "rg_port",
+    "type": "serial-port",
+    "name": "Uno USB",
+    "serialport": "${UNO_PORT}",
+    "serialbaud": "9600",
+    "databits": "8",
+    "parity": "none",
+    "stopbits": "1",
+    "waitfor": "",
+    "dtr": "none",
+    "rts": "none",
+    "cts": "none",
+    "dsr": "none",
+    "newline": "\\n",
+    "bin": "false",
+    "out": "char",
+    "addchar": "",
+    "responsetimeout": "10000"
+  },
+  {
+    "id": "rg_base",
+    "type": "ui-base",
+    "name": "Reaction timer",
+    "path": "/dashboard",
+    "appIcon": "",
+    "includeClientData": false,
+    "acceptsClientConfig": [],
+    "showPathInSidebar": false,
+    "headerContent": "page",
+    "navigationStyle": "none",
+    "titleBarStyle": "hidden",
+    "showReconnectNotification": true,
+    "notificationDisplayTime": 2,
+    "showDisconnectNotification": true,
+    "allowInstall": false
+  },
+  {
+    "id": "rg_page",
+    "type": "ui-page",
+    "name": "Reaction timer",
+    "ui": "rg_base",
+    "path": "/reaction",
+    "icon": "timer",
+    "layout": "grid",
+    "theme": "rg_theme",
+    "order": 1,
+    "visible": "true",
+    "disabled": "false",
+    "breakpoints": [
+      {
+        "name": "All screens",
+        "px": 0,
+        "cols": 12
+      }
+    ]
+  },
+  {
+    "id": "rg_group",
+    "type": "ui-group",
+    "name": "Scoreboard",
+    "page": "rg_page",
+    "width": 12,
+    "height": 1,
+    "order": 1,
+    "showTitle": false,
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "rg_theme",
+    "type": "ui-theme",
+    "name": "Reaction timer",
+    "colors": {
+      "surface": "#ffffff",
+      "primary": "#117562",
+      "bgPage": "#f2f6f5",
+      "groupBg": "#f2f6f5",
+      "groupOutline": "#f2f6f5"
+    },
+    "sizes": {
+      "density": "compact",
+      "pagePadding": "8px",
+      "groupGap": "12px",
+      "groupBorderRadius": "8px",
+      "widgetGap": "8px"
+    }
+  }
+]
