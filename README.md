@@ -1,6 +1,6 @@
 # Arduino Reaction Game
 
-A five-round reaction timer for Computer Toolkit. The player presses a button when the buzzer sounds. The Arduino measures the reaction time and sends it to a Node-RED scoreboard over USB. A photoresistor tracks room light so the dashboard can warn the player when the room gets dark.
+A five-round reaction timer for Computer Toolkit. Both players press their buttons when the buzzer sounds. The Arduino measures each reaction time and sends it to a Node-RED scoreboard over USB. A photoresistor tracks room light so the dashboard can warn the player when the room gets dark.
 
 The sketch compiles for the Uno R3. A simulated five-round game passed through the Node-RED dashboard, including an early press and a tie. The physical board still needs a playthrough. [Setup guide and pin assignments](PLAY.md)
 
@@ -8,9 +8,9 @@ The sketch compiles for the Uno R3. A simulated five-round game passed through t
 
 1. Press and release either button to start. The LCD shows the round number and `Wait for beep...`.
 2. Wait for the cue. After a random delay of 2–5 seconds, the buzzer sounds and the LCD shows `GO!`.
-3. Press the button as soon as you hear the cue. The Arduino measures the time from the cue to the press in milliseconds and displays the result.
-4. An early press shows `Too early!`. Repeat that round. A false start leaves the best score and the count of valid rounds unchanged.
-5. After five valid rounds, the LCD shows the best time. Node-RED shows the round history, latest time, best valid time, and false starts.
+3. Each player has two seconds from the cue to press. The LCD shows both times, then the winning player and their time. Each screen lasts 1.2 seconds. A missing response appears as `--`. If only one player presses, that player wins.
+4. An early press shows `Too early!`. Repeat that round. Equal times and rounds with no responses also replay. Only a round with a winner counts toward the five.
+5. After five scored rounds, the player who won more rounds wins the game. The LCD shows the final score and fastest time. Node-RED shows both times for each round and each player’s wins, best time and average.
 
 The Arduino times each round locally with `millis()` so USB and dashboard delays do not affect the score.
 

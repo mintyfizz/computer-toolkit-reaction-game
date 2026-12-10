@@ -1,6 +1,6 @@
 # Reaction game for the Uno R3
 
-Press and release either button to start. When the buzzer sounds and the LCD shows **GO!**, press your button. Play solo or race a second player. Each round starts after a random 2–5 second wait. The first valid press earns the time for that round. Early presses and simultaneous presses replay the round. Release both buttons between rounds. After five valid rounds, the LCD shows the best time. Press again to play a new game.
+Press and release either button to start. When the buzzer sounds and the LCD shows **GO!**, press your button. Play solo or race a second player. Each round starts after a random 2–5 second wait. Each player has two seconds from the cue to press. The LCD shows both times for 1.2 seconds, then the round winner and winning time for 1.2 seconds. A missing press appears as `--`. The faster time wins. A lone responder wins by default. Early presses, equal times, and rounds with no response replay without scoring. Release both buttons between rounds. After five scored rounds, the LCD shows the overall winner by rounds won, the score, and the fastest time. Node-RED shows both players’ times, wins, bests and averages. Each player’s average includes only their recorded times in scored rounds. Press again to play a new game.
 
 ## Match the sketch to your breadboard
 
