@@ -1,5 +1,7 @@
 # Arduino reaction game
 
+![Arduino Uno reaction game with the LCD showing P1 Duel and P2 Clap](reaction-game.jpg)
+
 ## Concept
 
 Play five rounds on an Arduino Uno. For **Duel**, choose P1. Both players press their own button after the beep. For **Clap**, choose P2 and clap when the LCD shows **GO!**. An early reaction repeats the round.
