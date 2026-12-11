@@ -1,0 +1,12 @@
+# Node-RED dependencies (reinstalled by Start.command)
+node-red/node_modules/
+
+# Node-RED runtime files: instance settings, credential secret, saved game history
+node-red/.config*.json
+node-red/.config*.json.backup
+node-red/context/
+node-red/lib/
+node-red/.flows*.json.backup
+
+# macOS
+.DS_Store
