@@ -7,129 +7,6 @@
     "info": "Receive newline-delimited Arduino data at 9600 baud, update game scores and display the raw serial stream."
   },
   {
-    "id": "rg_serial",
-    "type": "serial in",
-    "z": "rg_flow",
-    "name": "Uno · 9600 baud",
-    "x": 150,
-    "y": 80,
-    "wires": [
-      [
-        "rg_state"
-      ]
-    ],
-    "serial": "rg_port"
-  },
-  {
-    "id": "rg_status",
-    "type": "status",
-    "z": "rg_flow",
-    "name": "USB port status",
-    "x": 150,
-    "y": 140,
-    "wires": [
-      [
-        "rg_state"
-      ]
-    ],
-    "scope": [
-      "rg_serial"
-    ]
-  },
-  {
-    "id": "rg_init",
-    "type": "inject",
-    "z": "rg_flow",
-    "name": "Initialize scoreboard",
-    "x": 160,
-    "y": 200,
-    "wires": [
-      [
-        "rg_state"
-      ]
-    ],
-    "props": [
-      {
-        "p": "topic",
-        "vt": "str"
-      }
-    ],
-    "topic": "initialize",
-    "once": true,
-    "onceDelay": 0.25,
-    "repeat": "",
-    "crontab": ""
-  },
-  {
-    "id": "rg_state",
-    "type": "function",
-    "z": "rg_flow",
-    "name": "Read events and update scores",
-    "x": 450,
-    "y": 140,
-    "wires": [
-      [
-        "rg_panel"
-      ]
-    ],
-    "func": "const state = context.get(\"scoreboard\") || {\n    connection: \"Waiting for Uno\", connected: false, lastLineAt: null, raw: [],\n    rounds: [], totalRounds: 0, totalMs: 0, bestMs: null, lightHistory: [], falseStarts: 0, light: null, sound: null, finished: false, room: null, covered: null\n};\n\nfunction resetScores() {\n    state.finished = false;\n    state.result = null;\n    state.lastRoundNumber = 0;\n    state.rounds = [];\n    state.totalRounds = 0;\n    state.totalMs = 0;\n    state.bestMs = null;\n    state.falseStarts = 0;\n}\n\nfunction addRound(ms, player, details = {}) {\n    state.rounds.push({ ms, player, time: Date.now(), ...details });\n    if (state.rounds.length > 5) state.rounds.shift();\n    state.totalRounds++;\n    state.totalMs += ms;\n    state.bestMs = state.bestMs === null ? ms : Math.min(state.bestMs, ms);\n}\n\nfunction round(milliseconds, player) {\n    if (Number.isSafeInteger(milliseconds) && milliseconds > 0) {\n        addRound(milliseconds, player || \"\");\n    }\n}\n\nfunction readRound(data) {\n    if (!(\"p1_ms\" in data || \"p2_ms\" in data || \"winner\" in data)) {\n        round(data.reaction_ms, typeof data.player === \"string\" ? data.player.slice(0, 20) : \"\");\n        return;\n    }\n    const {round: number, winner, p1_ms: p1, p2_ms: p2} = data;\n    const validTime = ms => ms === null || (Number.isSafeInteger(ms) && ms >= 0);\n    if (!Number.isSafeInteger(number) || number < 1 || number > 5 ||\n        number <= (state.lastRoundNumber || 0) || !validTime(p1) || !validTime(p2) || p1 === p2) return;\n    const first = (p1 ?? Infinity) < (p2 ?? Infinity) ? \"P1\" : \"P2\";\n    if (winner !== first) return;\n    addRound(winner === \"P1\" ? p1 : p2, winner, {number, p1, p2});\n    state.lastRoundNumber = number;\n}\n\nfunction light(raw) {\n    if (!Number.isInteger(raw) || raw < 0 || raw > 1023) return;\n    state.light = raw;\n    state.lightHistory.push(raw);\n    if (state.lightHistory.length > 40) state.lightHistory.shift();\n}\n\nfunction acceptLine(text) {\n    if (text.startsWith(\"{\")) {\n        let data;\n        try { data = JSON.parse(text); } catch { return; }\n        if (!data || typeof data !== \"object\") return;\n        switch (data.event) {\n            case \"light\": light(data.raw); break;\n            case \"round\": readRound(data); break;\n            case \"false_start\": state.falseStarts++; break;\n            case \"game_end\":\n                state.finished = true;\n                if ([\"P1\",\"P2\"].includes(data.winner) && Number.isInteger(data.p1_wins) &&\n                    Number.isInteger(data.p2_wins) && data.p1_wins >= 0 && data.p2_wins >= 0 &&\n                    data.p1_wins + data.p2_wins === 5 &&\n                    data.winner === (data.p1_wins > data.p2_wins ? \"P1\" : \"P2\")) {\n                    state.result = {winner:data.winner, p1:data.p1_wins, p2:data.p2_wins};\n                }\n                break;\n            case \"game_start\": resetScores(); break;\n        }\n        return;\n    }\n    let match = /^LIGHT\\s*:\\s*(\\d+)$/i.exec(text);\n    if (match) { light(Number(match[1])); return; }\n    match = /^SOUND\\s*:\\s*(\\d+)$/i.exec(text);\n    if (match) {\n        const value = Number(match[1]);\n        if (value >= 0 && value <= 1023) state.sound = value;\n        return;\n    }\n    match = /^PLAYER\\s*:\\s*([12]),\\s*TIME\\s*:\\s*(\\d+)(?:,\\s*SCORES\\s*:\\s*\\d+\\s*,\\s*\\d+)?$/i.exec(text);\n    if (match) { round(Number(match[2]), \"P\" + match[1]); return; }\n    match = /^P1\\s*:\\s*(\\d+)\\s*,\\s*P2\\s*:\\s*(\\d+)$/i.exec(text);\n    if (match) { round(Number(match[1]), \"P1\"); round(Number(match[2]), \"P2\"); return; }\n    if (/^(FALSE_START|TOO EARLY!?)$/i.test(text)) state.falseStarts++;\n    if (/^GAME_START$/i.test(text)) resetScores();\n}\n\nif (msg.status) {\n    state.connected = msg.status.fill === \"green\";\n    state.connection = state.connected ? \"Port connected\" : \"Waiting for Uno\";\n    if (!state.connected) { state.light = null; state.sound = null; }\n} else if (msg.topic === \"control\") {\n    if (msg.payload === \"new\") resetScores();\n    if (state.connected && state.light !== null) {\n        if (msg.payload === \"room\") state.room = state.light;\n        if (msg.payload === \"covered\") state.covered = state.light;\n    }\n} else if (msg.topic !== \"initialize\") {\n    const text = String(msg.payload).trim().slice(0, 480);\n    if (!text) return null;\n    state.connected = true;\n    state.connection = \"Port connected\";\n    state.lastLineAt = Date.now();\n    state.raw.push(text);\n    if (state.raw.length > 40) state.raw.shift();\n    acceptLine(text);\n}\ncontext.set(\"scoreboard\", state);\nreturn {payload: state};\n",
-    "outputs": 1,
-    "noerr": 0,
-    "initialize": "",
-    "finalize": "",
-    "libs": []
-  },
-  {
-    "id": "rg_panel",
-    "type": "ui-template",
-    "z": "rg_flow",
-    "name": "Reaction timer",
-    "x": 740,
-    "y": 140,
-    "wires": [
-      [
-        "rg_controls"
-      ]
-    ],
-    "group": "rg_group",
-    "ui": "",
-    "page": "",
-    "order": 1,
-    "width": "12",
-    "height": "0",
-    "head": "",
-    "format": "<template>\n  <div class=\"rg\">\n    <div class=\"rg-head\"><h1>Reaction timer</h1><span class=\"rg-status\"><i :class=\"{online:s.connected}\"></i>{{ s.connection }}</span></div>\n    <div class=\"rg-grid\">\n      <section class=\"rg-round\">\n        <h2>{{ s.finished ? 'Game finished' : 'Latest reaction' }}</h2>\n        <p v-if=\"s.finished && s.result\" class=\"rg-outcome\">{{ s.result.winner }} wins the game · P1 {{ s.result.p1 }} – {{ s.result.p2 }} P2</p>\n        <p v-if=\"latest?.number\" class=\"rg-outcome\">Round {{ latest.number }} · {{ latest.player }} wins</p>\n        <div class=\"rg-time\">{{ latest ? latest.ms : '—' }} <small>ms</small></div>\n        <div class=\"rg-stats\"><span>Best winning time <b>{{ best }}</b></span><span>Average winning time <b>{{ average }}</b></span><span>False starts <b>{{ s.falseStarts }}</b></span></div>\n      </section>\n      <section><h2>Ambient light</h2>\n        <div class=\"rg-light\"><strong>{{ s.light === null ? '—' : s.light }}</strong> / 1023 <span>{{ volts }}</span></div>\n        <meter min=\"0\" max=\"1023\" :value=\"s.light ?? 0\" aria-label=\"Raw light sensor reading\"></meter>\n        <div v-if=\"s.lightHistory.length\" class=\"rg-trend\" role=\"img\" aria-label=\"Recent light readings, ranging from zero to 1023\"><i v-for=\"(sample,i) in s.lightHistory\" :key=\"i\" :style=\"{height:(2+98*sample/1023)+'%'}\"></i></div>\n        <p class=\"rg-light-status\" :class=\"{ dim: lightState === 'Low light' }\" role=\"status\">{{ lightState }}</p>\n        <div class=\"rg-actions\"><button :disabled=\"!canCalibrate\" @click=\"control('room')\">Set room light</button><button :disabled=\"!canCalibrate\" @click=\"control('covered')\">Set covered</button></div>\n      </section>\n      <section class=\"rg-sound\"><h2>Sound sensor · A1</h2>\n        <div class=\"rg-light\"><strong>{{ s.sound ?? '—' }}</strong> / 1023</div>\n        <meter min=\"0\" max=\"1023\" :value=\"s.sound ?? 0\" aria-label=\"Microphone peak-to-peak signal\"></meter>\n        <p class=\"rg-muted\">{{ s.sound == null ? 'Waiting for a microphone reading' : 'Peak-to-peak signal in ADC counts' }}</p>\n      </section>\n      <section><h2>Player statistics</h2>\n        <table class=\"rg-table rg-players\">\n          <thead><tr><th>Player</th><th>Wins</th><th>Best</th><th>Average</th></tr></thead>\n          <tbody><tr v-for=\"p in players\" :key=\"p.name\">\n            <th>{{ p.name }}</th><td>{{ p.wins }}</td><td>{{ timeText(p.best) }}</td><td>{{ timeText(p.average) }}</td>\n          </tr></tbody>\n        </table>\n      </section>\n      <section class=\"rg-history\"><div class=\"rg-title\"><h2>Round history</h2><button @click=\"control('new')\" :disabled=\"!s.rounds.length && !s.falseStarts\">Reset scores</button></div>\n        <p v-if=\"!s.rounds.length\" class=\"rg-muted\">Play a round to see its time here.</p>\n        <table v-else-if=\"latest?.number\" class=\"rg-table rg-results\">\n          <thead><tr><th>Round</th><th>P1</th><th>P2</th><th>Winner</th></tr></thead>\n          <tbody><tr v-for=\"r in recent\" :key=\"r.number ?? r.time\">\n            <th>{{ r.number ?? '—' }}</th><td>{{ timeText(r.p1) }}</td><td>{{ timeText(r.p2) }}</td>\n            <td>{{ r.player }}<div class=\"rg-track\"><div :style=\"{width:(100*r.ms/maxRecent)+'%'}\"></div></div></td>\n          </tr></tbody>\n        </table>\n        <ol v-else><li v-for=\"(r,i) in recent\" :key=\"i\"><span>R{{ s.totalRounds - recent.length + i + 1 }} {{ r.player }}</span><div class=\"rg-track\"><div :style=\"{width:(100*r.ms/maxRecent)+'%'}\"></div></div><b>{{ r.ms }} ms</b></li></ol>\n      </section>\n      <section class=\"rg-log\"><h2>Serial monitor <small>9600 baud</small></h2>\n        <p class=\"rg-muted\" v-if=\"!s.raw.length\">Waiting for the first line from the Uno.</p>\n        <pre v-else tabindex=\"0\" aria-label=\"Recent serial lines, newest first\">{{ [...s.raw].reverse().join('\\n') }}</pre>\n      </section>\n    </div>\n  </div>\n</template>\n\n<script>\nexport default {\n  computed: {\n    s() { return this.msg?.payload || {connection:'Waiting for Uno', connected:false, rounds:[], totalRounds:0, totalMs:0, bestMs:null, lightHistory:[], falseStarts:0, light:null, sound:null, finished:false, room:null, covered:null, raw:[]}; },\n    latest() { return this.s.rounds.at(-1); },\n    recent() { return this.s.rounds.slice(-5); },\n    maxRecent() { return Math.max(1,...this.recent.map(r=>r.ms)); },\n    players() {\n      return ['P1', 'P2'].map(name => {\n        const key = name.toLowerCase();\n        const rounds = this.recent.filter(r => r.number != null);\n        const times = rounds.map(r => r[key]).filter(ms => ms != null);\n        return {\n          name, wins: rounds.filter(r => r.player === name).length,\n          best: times.length ? Math.min(...times) : null,\n          average: times.length ? Math.round(times.reduce((sum, ms) => sum + ms, 0) / times.length) : null\n        };\n      });\n    },\n    best() { return this.latest ? this.s.bestMs+' ms' : '—'; },\n    average() { return this.latest ? Math.round(this.s.totalMs/this.s.totalRounds)+' ms' : '—'; },\n    volts() { return this.s.light === null ? '' : '≈ '+(this.s.light*5/1023).toFixed(2)+' V'; },\n    canCalibrate() { return this.s.connected && this.s.light !== null; },\n    lightState() {\n      const {light,room,covered} = this.s;\n      if (light === null) return 'Waiting for a light reading';\n      if (room === null || covered === null) return 'Record room light, then cover the sensor and record again.';\n      if (Math.abs(room-covered) < 10) return 'Readings too close. Repeat calibration with more contrast.';\n      return Math.abs(light-covered) < Math.abs(light-room) ? 'Low light' : 'Room light';\n    }\n  },\n  methods: { timeText(ms) { return ms == null ? '--' : ms + ' ms'; }, control(action) { this.send({topic:'control',payload:action}); } }\n}\n</script>\n\n<style>\n.rg{font-family:system-ui,sans-serif;color:#142f3a;max-width:1180px;margin:0 auto;width:100%;padding:clamp(12px,3vw,32px);background:#f2f6f5}\n.rg-head,.rg-title,.rg-stats,.rg-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}\n.rg-head{margin-bottom:20px}.rg h1{font-size:clamp(24px,4vw,36px);line-height:1.15;letter-spacing:-.04em;margin:0}.rg-status{display:flex;align-items:center;gap:8px;font-size:14px}.rg-status i{width:9px;height:9px;border-radius:50%;background:#73858b}.rg-status i.online{background:#08775d}\n.rg-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.rg section{background:white;border:1px solid #d5e0dc;border-radius:12px;padding:20px;min-width:0}.rg h2{margin:0 0 12px;font-size:17px;font-weight:650}.rg h2 small{font-size:12px;color:#516871;font-weight:500;float:right}\n.rg section.rg-round{background:#123b40;color:#f2fbf6}.rg-time{font-size:clamp(52px,7vw,80px);font-weight:650;line-height:1.05;font-variant-numeric:tabular-nums;letter-spacing:-.055em}.rg-time small{font-size:22px;letter-spacing:0;font-weight:400}.rg-stats{justify-content:flex-start;gap:22px;margin-top:18px;font-size:13px;color:#c5dedc}.rg-stats b{display:block;color:white;font-size:19px}\n.rg-light strong{font-size:28px}.rg-light span{float:right;color:#45616a}.rg meter{width:100%;height:18px;margin:6px 0;accent-color:#007d6c}.rg-light-status,.rg-muted{font-size:14px;color:#49616a;margin:5px 0 10px}.rg .dim{color:#8e4200;font-weight:700}.rg-actions{justify-content:flex-start;gap:8px}\n.rg-trend{display:flex;align-items:flex-end;gap:2px;height:26px;margin:2px 0 6px}.rg-trend i{width:calc(100% / 40);background:#478e80}.rg button{border:1px solid #abc4bf;border-radius:6px;background:#f9fcfb;color:#204950;padding:5px 10px;font-size:13px;cursor:pointer}.rg button:disabled{opacity:.5;cursor:default}.rg button:focus-visible{outline:2px solid #08795e}.rg-title h2{margin:0}.rg li{display:grid;grid-template-columns:65px 1fr 80px;gap:10px;align-items:center;font-size:13px;margin:10px 0}.rg ol{list-style:none;padding:0}.rg li b{text-align:right;font-variant-numeric:tabular-nums}.rg-track{height:8px;border-radius:5px;background:#e6eeea}.rg-track div{height:100%;border-radius:5px;background:#168578}\n.rg pre{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:210px;overflow:auto;background:#f5f8f7;border-radius:6px;padding:10px}.rg-history .rg-muted{margin-top:15px}\n@media(max-width:700px){.rg-grid{grid-template-columns:1fr}.rg section{padding:15px}}\n.rg .rg-outcome{font-size:15px;margin:6px 0;color:#d4ede4}.rg-table{width:100%;margin-top:12px;border-collapse:collapse;font-variant-numeric:tabular-nums}.rg-table th,.rg-table td{text-align:left;padding:7px 3px;border-bottom:1px solid #dae5e0;font-size:14px}.rg-table .rg-track{height:4px;margin-top:3px}\n</style>\n",
-    "templateScope": "local",
-    "storeOutMessages": false,
-    "passthru": false,
-    "resendOnRefresh": false
-  },
-  {
-    "id": "rg_controls",
-    "type": "switch",
-    "z": "rg_flow",
-    "name": "Dashboard controls only",
-    "x": 455,
-    "y": 290,
-    "wires": [
-      [
-        "rg_state"
-      ]
-    ],
-    "property": "topic",
-    "propertyType": "msg",
-    "rules": [
-      {
-        "t": "eq",
-        "v": "control",
-        "vt": "str"
-      }
-    ],
-    "checkall": "true",
-    "repair": false,
-    "outputs": 1
-  },
-  {
     "id": "rg_port",
     "type": "serial-port",
     "name": "Uno USB",
@@ -152,39 +29,124 @@
   {
     "id": "rg_base",
     "type": "ui-base",
-    "name": "Reaction timer",
+    "name": "Reaction game",
     "path": "/dashboard",
     "appIcon": "",
     "includeClientData": false,
     "acceptsClientConfig": [],
     "showPathInSidebar": false,
     "headerContent": "page",
-    "navigationStyle": "none",
-    "titleBarStyle": "hidden",
+    "navigationStyle": "default",
+    "titleBarStyle": "default",
     "showReconnectNotification": true,
     "notificationDisplayTime": 2,
     "showDisconnectNotification": true,
     "allowInstall": false
   },
   {
-    "id": "rg_page",
-    "type": "ui-page",
+    "id": "rg_theme",
+    "type": "ui-theme",
     "name": "Reaction timer",
+    "colors": {
+      "surface": "#ffffff",
+      "primary": "#135849",
+      "bgPage": "#f1f5f4",
+      "groupBg": "#ffffff",
+      "groupOutline": "#d7e1de"
+    },
+    "sizes": {
+      "density": "compact",
+      "pagePadding": "8px",
+      "groupGap": "12px",
+      "groupBorderRadius": "8px",
+      "widgetGap": "8px"
+    }
+  },
+  {
+    "id": "rg_page_history",
+    "type": "ui-page",
+    "name": "History",
     "ui": "rg_base",
-    "path": "/reaction",
-    "icon": "timer",
+    "path": "/history",
+    "icon": "history",
     "layout": "grid",
     "theme": "rg_theme",
-    "order": 1,
-    "visible": "true",
-    "disabled": "false",
     "breakpoints": [
       {
         "name": "All screens",
         "px": 0,
         "cols": 12
       }
-    ]
+    ],
+    "order": 2,
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "rg_group_history",
+    "type": "ui-group",
+    "name": "History",
+    "page": "rg_page_history",
+    "width": 12,
+    "height": 1,
+    "order": 1,
+    "showTitle": false,
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "rg_page_clap",
+    "type": "ui-page",
+    "name": "Clap",
+    "ui": "rg_base",
+    "path": "/clap",
+    "icon": "hand-clap",
+    "layout": "grid",
+    "theme": "rg_theme",
+    "breakpoints": [
+      {
+        "name": "All screens",
+        "px": 0,
+        "cols": 12
+      }
+    ],
+    "order": 3,
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "rg_group_clap",
+    "type": "ui-group",
+    "name": "Clap",
+    "page": "rg_page_clap",
+    "width": 12,
+    "height": 1,
+    "order": 1,
+    "showTitle": false,
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "rg_page",
+    "type": "ui-page",
+    "name": "Live",
+    "ui": "rg_base",
+    "path": "/reaction",
+    "icon": "timer-outline",
+    "layout": "grid",
+    "theme": "rg_theme",
+    "breakpoints": [
+      {
+        "name": "All screens",
+        "px": 0,
+        "cols": 12
+      }
+    ],
+    "order": 1,
+    "visible": "true",
+    "disabled": "false"
   },
   {
     "id": "rg_group",
@@ -200,22 +162,501 @@
     "groupType": "default"
   },
   {
-    "id": "rg_theme",
-    "type": "ui-theme",
-    "name": "Reaction timer",
-    "colors": {
-      "surface": "#ffffff",
-      "primary": "#117562",
-      "bgPage": "#f2f6f5",
-      "groupBg": "#f2f6f5",
-      "groupOutline": "#f2f6f5"
-    },
-    "sizes": {
-      "density": "compact",
-      "pagePadding": "8px",
-      "groupGap": "12px",
-      "groupBorderRadius": "8px",
-      "widgetGap": "8px"
-    }
+    "id": "rg_serial",
+    "type": "serial in",
+    "z": "rg_flow",
+    "name": "Uno · 9600 baud",
+    "serial": "rg_port",
+    "x": 150,
+    "y": 80,
+    "wires": [
+      [
+        "rg_state"
+      ]
+    ]
+  },
+  {
+    "id": "rg_status",
+    "type": "status",
+    "z": "rg_flow",
+    "name": "USB port status",
+    "scope": [
+      "rg_serial"
+    ],
+    "x": 150,
+    "y": 140,
+    "wires": [
+      [
+        "rg_state"
+      ]
+    ]
+  },
+  {
+    "id": "rg_init",
+    "type": "inject",
+    "z": "rg_flow",
+    "name": "Initialize scoreboard",
+    "props": [
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 0.25,
+    "topic": "initialize",
+    "x": 160,
+    "y": 200,
+    "wires": [
+      [
+        "rg_state"
+      ]
+    ]
+  },
+  {
+    "id": "rg_state",
+    "type": "function",
+    "z": "rg_flow",
+    "name": "Read events and update scores",
+    "func": "// One output per widget. Only changed widgets receive messages.\nconst outputs = Array(9).fill(null);\nconst put = (index, payload) => { outputs[index] = {payload, action: \"replace\"}; };\nconst validMs = n => Number.isInteger(n) && n >= 0 && n <= 2000;\nconst average = values => values.length ? Math.round(values.reduce((a,b) => a+b, 0) / values.length) : null;\nconst makeGame = mode => ({mode, rounds: [], wins: {P1: 0, P2: 0}, finished: false, best: null, avg: null, winner: null});\nlet current = context.get(\"currentGame\") || makeGame(\"duel\");\nlet duel = current.mode === \"duel\" ? current : context.get(\"lastDuel\") || makeGame(\"duel\");\nlet clap = current.mode === \"clap\" ? current : context.get(\"lastClap\") || makeGame(\"clap\");\nconst history = context.get(\"lastGames\") || [];\nconst clapHistory = context.get(\"clapGames\") || [];\nconst totals = context.get(\"totals\") || {P1: 0, P2: 0, games: 0, trend: []};\nconst sensors = context.get(\"inputs\") || {connection:\"Waiting for Uno\", connected:false, light:null, sound:null, lightHistory:[], room:null, covered:null, raw:[], falseStarts:0};\nlet duelChanged = false, clapChanged = false, historyChanged = false, totalsChanged = false, clapHistoryChanged = false;\n\nfunction begin(mode) {\n    current = makeGame(mode);\n    sensors.falseStarts = 0;\n    if (mode === \"duel\") { duel = current; duelChanged = true; }\n    else { clap = current; clapChanged = true; }\n}\n\nfunction readRound(d, mode) {\n    if (!Number.isInteger(d.round) || d.round < 1 || d.round > 5) return;\n    if (mode === \"duel\") {\n        if (![d.p1_ms,d.p2_ms].every(n => n === null || validMs(n)) || d.p1_ms === d.p2_ms) return;\n        const winner = (d.p1_ms ?? Infinity) < (d.p2_ms ?? Infinity) ? \"P1\" : \"P2\";\n        if (d.winner !== winner) return;\n    } else if (!validMs(d.ms)) return;\n    if (current.mode !== mode || (current.finished && d.round === 1)) begin(mode);\n    if (current.finished || current.rounds.some(r => r.round === d.round)) return;\n    const r = mode === \"duel\" ? {round:d.round,p1_ms:d.p1_ms,p2_ms:d.p2_ms,winner:d.winner} : {round:d.round,ms:d.ms};\n    current.rounds.push(r);\n    current.rounds.sort((a,b) => a.round-b.round);\n    if (mode === \"duel\") { current.wins[r.winner]++; duelChanged = true; }\n    else {\n        const times = current.rounds.map(r => r.ms);\n        current.best = Math.min(...times);\n        current.avg = average(times);\n        clapChanged = true;\n    }\n}\n\nfunction finish(d, mode) {\n    if (!validMs(d.best_ms)) return;\n    if (mode === \"duel\") {\n        if (![d.p1_wins,d.p2_wins].every(n => Number.isInteger(n) && n >= 0) || d.p1_wins+d.p2_wins !== 5) return;\n        if (d.winner !== (d.p1_wins > d.p2_wins ? \"P1\" : \"P2\")) return;\n    } else if (!validMs(d.avg_ms) || d.avg_ms < d.best_ms) return;\n    if (current.mode !== mode) begin(mode);\n    if (current.finished) return;\n    current.finished = true;\n    current.best = d.best_ms;\n    const row = {game:++totals.games, mode:mode === \"duel\" ? \"Duel\" : \"Clap\", winner:\"—\", score:\"—\", best_ms:d.best_ms};\n    if (mode === \"duel\") {\n        current.wins = {P1:d.p1_wins, P2:d.p2_wins};\n        current.winner = row.winner = d.winner;\n        row.score = d.p1_wins+\" – \"+d.p2_wins;\n        totals[d.winner]++;\n        totals.trend.push({series:\"P1 minus P2\", label:String(totals.P1+totals.P2), value:totals.P1-totals.P2});\n        duelChanged = totalsChanged = true;\n    } else {\n        current.avg = d.avg_ms;\n        clapHistory.unshift({game:row.game, best_ms:d.best_ms, avg_ms:d.avg_ms});\n        clapHistory.splice(5);\n        clapChanged = clapHistoryChanged = true;\n    }\n    history.unshift(row);\n    history.splice(5);\n    historyChanged = true;\n}\n\nfunction readLight(value) {\n    if (!Number.isInteger(value) || value < 0 || value > 1023) return;\n    sensors.light = value;\n    sensors.lightHistory.push(value);\n    if (sensors.lightHistory.length > 40) sensors.lightHistory.shift();\n}\n\nfunction readEvent(d) {\n    if (!d || typeof d !== \"object\") return;\n    const mode = d.mode ?? \"duel\"; // Older duel sketches omit mode.\n    if (mode !== \"duel\" && mode !== \"clap\") return;\n    switch (d.event) {\n        case \"game_start\": begin(mode); break;\n        case \"round\":\n            if (mode === \"duel\" && !(\"p1_ms\" in d || \"p2_ms\" in d) && validMs(d.reaction_ms)) {\n                legacyTime(d.reaction_ms,d.player);\n            } else readRound(d, mode);\n            break;\n        case \"game_end\": finish(d, mode); break;\n        case \"false_start\": sensors.falseStarts++; break;\n        case \"light\": readLight(d.raw); break;\n    }\n}\n\nfunction legacyTime(ms, player) {\n    if (!validMs(ms)) return;\n    if (current.mode !== \"duel\" || current.finished) begin(\"duel\");\n    if (current.rounds.length >= 5) return;\n    current.rounds.push({round:current.rounds.length+1, ms, winner:player || \"\", p1_ms:player === \"P1\" ? ms : null, p2_ms:player === \"P2\" ? ms : null});\n    if (player === \"P1\" || player === \"P2\") current.wins[player]++;\n    duelChanged = true;\n}\n\nfunction consume(line) {\n    if (line.startsWith(\"{\")) {\n        try { readEvent(JSON.parse(line)); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }\n        return;\n    }\n    if (line === \"GAME_START\") return begin(\"duel\");\n    if (/^(FALSE_START|TOO EARLY!?)$/i.test(line)) { sensors.falseStarts++; return; }\n    let m = /^(LIGHT|SOUND)\\s*:\\s*(\\d+)$/i.exec(line);\n    if (m) {\n        const value = Number(m[2]);\n        if (m[1].toUpperCase() === \"LIGHT\") readLight(value);\n        else if (value <= 1023) sensors.sound = value;\n        return;\n    }\n    m = /^PLAYER\\s*:\\s*([12]),\\s*TIME\\s*:\\s*(\\d+)(?:,\\s*SCORES\\s*:\\s*\\d+\\s*,\\s*\\d+)?$/i.exec(line);\n    if (m) return legacyTime(Number(m[2]), \"P\"+m[1]);\n    m = /^P1\\s*:\\s*(\\d+)\\s*,\\s*P2\\s*:\\s*(\\d+)$/i.exec(line);\n    if (m) {\n        const p1 = Number(m[1]), p2 = Number(m[2]);\n        readRound({round:(current.mode === \"duel\" && !current.finished ? current.rounds.length : 0)+1,\n            winner:p1 < p2 ? \"P1\" : \"P2\", p1_ms:p1, p2_ms:p2}, \"duel\");\n    }\n}\n\nif (msg.status) {\n    sensors.connected = msg.status.fill === \"green\";\n    sensors.connection = sensors.connected ? \"Port connected\" : \"Waiting for Uno\";\n    if (!sensors.connected) sensors.light = sensors.sound = null;\n} else if (msg.topic === \"control\") {\n    if (msg.payload === \"new\") begin(current.mode);\n    if ([\"room\",\"covered\"].includes(msg.payload) && sensors.connected && sensors.light !== null) sensors[msg.payload] = sensors.light;\n} else if (msg.topic === \"initialize\") {\n    duelChanged = clapChanged = historyChanged = totalsChanged = clapHistoryChanged = true;\n} else {\n    const line = (typeof msg.payload === \"object\" && !Buffer.isBuffer(msg.payload) ? JSON.stringify(msg.payload) : String(msg.payload)).trim().slice(0,480);\n    if (!line) return null;\n    sensors.connected = true;\n    sensors.connection = \"Port connected\";\n    sensors.raw.push(line);\n    if (sensors.raw.length > 40) sensors.raw.shift();\n    consume(line);\n}\nif (duelChanged) {\n    put(0, {score:\"P1 \"+duel.wins.P1+\" – \"+duel.wins.P2+\" P2\",\n        detail:duel.finished ? duel.winner+\" wins the duel\" : duel.rounds.length+\" of 5 rounds scored\"});\n    const bars = [];\n    for (const r of duel.rounds) {\n        for (const p of [\"P1\",\"P2\"]) {\n            const ms = r[p.toLowerCase()+\"_ms\"];\n            if (ms != null) bars.push({series:p, label:String(r.round), value:ms});\n        }\n    }\n    put(1,bars);\n    outputs[1].ui_update = {chartOptions:{xAxis:{type:\"category\",data:[\"1\",\"2\",\"3\",\"4\",\"5\"]}}};\n    context.set(\"lastDuel\",duel);\n}\nif (historyChanged) put(2,history);\nif (totalsChanged) {\n    put(3,[{series:\"P1 minus P2\",label:\"0\",value:0},...totals.trend]);\n    put(4,[\"P1\",\"P2\"].map(p => ({series:\"Wins\",label:p,value:totals[p]})));\n}\nif (clapChanged) {\n    put(5,clap.rounds.map(r => ({series:\"Clap\",label:String(r.round),value:r.ms})));\n    const ms = n => n == null ? \"—\" : n+\" ms\";\n    put(6,\"Best \"+ms(clap.best)+\"  ·  Average \"+ms(clap.avg));\n    context.set(\"lastClap\",clap);\n}\nif (clapHistoryChanged) put(7,clapHistory);\nconst rounds = duel.rounds.map(r => ({number:r.round, p1:r.p1_ms, p2:r.p2_ms, player:r.winner, ms:r.ms ?? (r.winner === \"P1\" ? r.p1_ms : r.p2_ms)}));\nconst winTimes = rounds.map(r => r.ms).filter(n => n != null);\nput(8,{...sensors,rounds,finished:duel.finished,result:duel.finished ? {winner:duel.winner,p1:duel.wins.P1,p2:duel.wins.P2}:null,\n    totalRounds:rounds.length,totalMs:winTimes.reduce((a,b)=>a+b,0),bestMs:winTimes.length ? Math.min(...winTimes) : null});\nif (duelChanged || clapChanged) context.set(\"currentGame\",current);\nif (historyChanged) {context.set(\"lastGames\",history);context.set(\"totals\",totals);}\nif (clapHistoryChanged) context.set(\"clapGames\",clapHistory);\ncontext.set(\"inputs\",sensors);\nreturn outputs;\n",
+    "outputs": 9,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 405,
+    "y": 260,
+    "wires": [
+      [
+        "rg_score"
+      ],
+      [
+        "rg_bars"
+      ],
+      [
+        "rg_history"
+      ],
+      [
+        "rg_trend"
+      ],
+      [
+        "rg_share"
+      ],
+      [
+        "rg_claps"
+      ],
+      [
+        "rg_clap_stats"
+      ],
+      [
+        "rg_clap_table"
+      ],
+      [
+        "rg_panel"
+      ]
+    ],
+    "outputLabels": [
+      "Duel score",
+      "Times per round",
+      "Last five games",
+      "Duel win difference",
+      "Duel wins",
+      "Clap times",
+      "Clap best and average",
+      "Last five clap games",
+      "Inputs and round details"
+    ]
+  },
+  {
+    "id": "rg_panel",
+    "type": "ui-template",
+    "z": "rg_flow",
+    "group": "rg_group",
+    "page": "",
+    "ui": "",
+    "name": "Inputs and round details",
+    "order": 3,
+    "width": "12",
+    "height": "0",
+    "head": "",
+    "format": "<template>\n  <div class=\"rg\">\n    <div class=\"rg-head\"><h2>Inputs and round details</h2><span class=\"rg-status\"><i :class=\"{online:s.connected}\"></i>{{ s.connection }}</span></div>\n    <div class=\"rg-grid\">\n      <section class=\"rg-round\">\n        <h2>{{ s.finished ? 'Game finished' : 'Latest duel reaction' }}</h2>\n        <p v-if=\"s.finished && s.result\" class=\"rg-outcome\">{{ s.result.winner }} wins the game · P1 {{ s.result.p1 }} – {{ s.result.p2 }} P2</p>\n        <p v-if=\"latest?.number\" class=\"rg-outcome\">Round {{ latest.number }} · {{ latest.player }} wins</p>\n        <div class=\"rg-time\">{{ latest ? latest.ms : '—' }} <small>ms</small></div>\n        <div class=\"rg-stats\"><span>Best winning time <b>{{ best }}</b></span><span>Average winning time <b>{{ average }}</b></span><span>False starts <b>{{ s.falseStarts }}</b></span></div>\n      </section>\n      <section><h2>Ambient light</h2>\n        <div class=\"rg-light\"><strong>{{ s.light === null ? '—' : s.light }}</strong> / 1023 <span>{{ volts }}</span></div>\n        <meter min=\"0\" max=\"1023\" :value=\"s.light ?? 0\" aria-label=\"Raw light sensor reading\"></meter>\n        <div v-if=\"s.lightHistory.length\" class=\"rg-trend\" role=\"img\" aria-label=\"Recent light readings, ranging from zero to 1023\"><i v-for=\"(sample,i) in s.lightHistory\" :key=\"i\" :style=\"{height:(2+98*sample/1023)+'%'}\"></i></div>\n        <p class=\"rg-light-status\" :class=\"{ dim: lightState === 'Low light' }\" role=\"status\">{{ lightState }}</p>\n        <div class=\"rg-actions\"><button :disabled=\"!canCalibrate\" @click=\"control('room')\">Set room light</button><button :disabled=\"!canCalibrate\" @click=\"control('covered')\">Set covered</button></div>\n      </section>\n      <section class=\"rg-sound\"><h2>Sound sensor · A1</h2>\n        <div class=\"rg-light\"><strong>{{ s.sound ?? '—' }}</strong> / 1023</div>\n        <meter min=\"0\" max=\"1023\" :value=\"s.sound ?? 0\" aria-label=\"Microphone peak-to-peak signal\"></meter>\n        <p class=\"rg-muted\">{{ s.sound == null ? 'Waiting for a microphone reading' : 'Peak-to-peak signal in ADC counts' }}</p>\n      </section>\n      <section><h2>Player statistics</h2>\n        <table class=\"rg-table rg-players\">\n          <thead><tr><th>Player</th><th>Wins</th><th>Best</th><th>Average</th></tr></thead>\n          <tbody><tr v-for=\"p in players\" :key=\"p.name\">\n            <th>{{ p.name }}</th><td>{{ p.wins }}</td><td>{{ timeText(p.best) }}</td><td>{{ timeText(p.average) }}</td>\n          </tr></tbody>\n        </table>\n      </section>\n      <section class=\"rg-history\"><div class=\"rg-title\"><h2>Duel rounds</h2><button @click=\"control('new')\" :disabled=\"!s.rounds.length && !s.falseStarts\">Reset scores</button></div>\n        <p v-if=\"!s.rounds.length\" class=\"rg-muted\">Play a round to see its time here.</p>\n        <table v-else-if=\"latest?.number\" class=\"rg-table rg-results\">\n          <thead><tr><th>Round</th><th>P1</th><th>P2</th><th>Winner</th></tr></thead>\n          <tbody><tr v-for=\"r in recent\" :key=\"r.number ?? r.time\">\n            <th>{{ r.number ?? '—' }}</th><td>{{ timeText(r.p1) }}</td><td>{{ timeText(r.p2) }}</td>\n            <td>{{ r.player }}<div class=\"rg-track\"><div :style=\"{width:(100*r.ms/maxRecent)+'%'}\"></div></div></td>\n          </tr></tbody>\n        </table>\n        <ol v-else><li v-for=\"(r,i) in recent\" :key=\"i\"><span>R{{ s.totalRounds - recent.length + i + 1 }} {{ r.player }}</span><div class=\"rg-track\"><div :style=\"{width:(100*r.ms/maxRecent)+'%'}\"></div></div><b>{{ r.ms }} ms</b></li></ol>\n      </section>\n      <section class=\"rg-log\"><h2>Serial monitor <small>9600 baud</small></h2>\n        <p class=\"rg-muted\" v-if=\"!s.raw.length\">Waiting for the first line from the Uno.</p>\n        <pre v-else tabindex=\"0\" aria-label=\"Recent serial lines, newest first\">{{ [...s.raw].reverse().join('\\n') }}</pre>\n      </section>\n    </div>\n  </div>\n</template>\n\n<script>\nexport default {\n  computed: {\n    s() { return this.msg?.payload || {connection:'Waiting for Uno', connected:false, rounds:[], totalRounds:0, totalMs:0, bestMs:null, lightHistory:[], falseStarts:0, light:null, sound:null, finished:false, room:null, covered:null, raw:[]}; },\n    latest() { return this.s.rounds.at(-1); },\n    recent() { return this.s.rounds.slice(-5); },\n    maxRecent() { return Math.max(1,...this.recent.map(r=>r.ms)); },\n    players() {\n      return ['P1', 'P2'].map(name => {\n        const key = name.toLowerCase();\n        const rounds = this.recent.filter(r => r.number != null);\n        const times = rounds.map(r => r[key]).filter(ms => ms != null);\n        return {\n          name, wins: rounds.filter(r => r.player === name).length,\n          best: times.length ? Math.min(...times) : null,\n          average: times.length ? Math.round(times.reduce((sum, ms) => sum + ms, 0) / times.length) : null\n        };\n      });\n    },\n    best() { return this.latest ? this.s.bestMs+' ms' : '—'; },\n    average() { return this.latest ? Math.round(this.s.totalMs/this.s.totalRounds)+' ms' : '—'; },\n    volts() { return this.s.light === null ? '' : '≈ '+(this.s.light*5/1023).toFixed(2)+' V'; },\n    canCalibrate() { return this.s.connected && this.s.light !== null; },\n    lightState() {\n      const {light,room,covered} = this.s;\n      if (light === null) return 'Waiting for a light reading';\n      if (room === null || covered === null) return 'Record room light, then cover the sensor and record again.';\n      if (Math.abs(room-covered) < 10) return 'Readings too close. Repeat calibration with more contrast.';\n      return Math.abs(light-covered) < Math.abs(light-room) ? 'Low light' : 'Room light';\n    }\n  },\n  methods: { timeText(ms) { return ms == null ? '--' : ms + ' ms'; }, control(action) { this.send({topic:'control',payload:action}); } }\n}\n</script>\n\n<style>\n.rg{font-family:system-ui,sans-serif;color:#142f3a;max-width:1180px;margin:0 auto;width:100%;padding:clamp(12px,3vw,32px);background:#f2f6f5}\n.rg-head,.rg-title,.rg-stats,.rg-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}\n.rg-head{margin-bottom:20px}.rg h1{font-size:clamp(24px,4vw,36px);line-height:1.15;letter-spacing:-.04em;margin:0}.rg-status{display:flex;align-items:center;gap:8px;font-size:14px}.rg-status i{width:9px;height:9px;border-radius:50%;background:#73858b}.rg-status i.online{background:#08775d}\n.rg-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.rg section{background:white;border:1px solid #d5e0dc;border-radius:12px;padding:20px;min-width:0}.rg h2{margin:0 0 12px;font-size:17px;font-weight:650}.rg h2 small{font-size:12px;color:#516871;font-weight:500;float:right}\n.rg section.rg-round{background:#123b40;color:#f2fbf6}.rg-time{font-size:clamp(52px,7vw,80px);font-weight:650;line-height:1.05;font-variant-numeric:tabular-nums;letter-spacing:-.055em}.rg-time small{font-size:22px;letter-spacing:0;font-weight:400}.rg-stats{justify-content:flex-start;gap:22px;margin-top:18px;font-size:13px;color:#c5dedc}.rg-stats b{display:block;color:white;font-size:19px}\n.rg-light strong{font-size:28px}.rg-light span{float:right;color:#45616a}.rg meter{width:100%;height:18px;margin:6px 0;accent-color:#007d6c}.rg-light-status,.rg-muted{font-size:14px;color:#49616a;margin:5px 0 10px}.rg .dim{color:#8e4200;font-weight:700}.rg-actions{justify-content:flex-start;gap:8px}\n.rg-trend{display:flex;align-items:flex-end;gap:2px;height:26px;margin:2px 0 6px}.rg-trend i{width:calc(100% / 40);background:#478e80}.rg button{border:1px solid #abc4bf;border-radius:6px;background:#f9fcfb;color:#204950;padding:5px 10px;font-size:13px;cursor:pointer}.rg button:disabled{opacity:.5;cursor:default}.rg button:focus-visible{outline:2px solid #08795e}.rg-title h2{margin:0}.rg li{display:grid;grid-template-columns:65px 1fr 80px;gap:10px;align-items:center;font-size:13px;margin:10px 0}.rg ol{list-style:none;padding:0}.rg li b{text-align:right;font-variant-numeric:tabular-nums}.rg-track{height:8px;border-radius:5px;background:#e6eeea}.rg-track div{height:100%;border-radius:5px;background:#168578}\n.rg pre{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:210px;overflow:auto;background:#f5f8f7;border-radius:6px;padding:10px}.rg-history .rg-muted{margin-top:15px}\n@media(max-width:700px){.rg-grid{grid-template-columns:1fr}.rg section{padding:15px}}\n.rg .rg-outcome{font-size:15px;margin:6px 0;color:#d4ede4}.rg-table{width:100%;margin-top:12px;border-collapse:collapse;font-variant-numeric:tabular-nums}.rg-table th,.rg-table td{text-align:left;padding:7px 3px;border-bottom:1px solid #dae5e0;font-size:14px}.rg-table .rg-track{height:4px;margin-top:3px}\n</style>\n",
+    "storeOutMessages": false,
+    "passthru": false,
+    "resendOnRefresh": false,
+    "templateScope": "local",
+    "x": 740,
+    "y": 550,
+    "wires": [
+      [
+        "rg_controls"
+      ]
+    ]
+  },
+  {
+    "id": "rg_controls",
+    "type": "switch",
+    "z": "rg_flow",
+    "name": "Dashboard controls only",
+    "property": "topic",
+    "propertyType": "msg",
+    "rules": [
+      {
+        "t": "eq",
+        "v": "control",
+        "vt": "str"
+      }
+    ],
+    "checkall": "true",
+    "repair": false,
+    "outputs": 1,
+    "x": 450,
+    "y": 550,
+    "wires": [
+      [
+        "rg_state"
+      ]
+    ]
+  },
+  {
+    "id": "rg_score",
+    "type": "ui-template",
+    "z": "rg_flow",
+    "group": "rg_group",
+    "page": "",
+    "ui": "",
+    "name": "Duel score",
+    "order": 1,
+    "width": "12",
+    "height": "0",
+    "head": "",
+    "format": "<template><section style=\"padding:16px 20px\" aria-live=\"polite\"><div style=\"font-size:clamp(2rem,6vw,4rem);font-weight:700;line-height:1.15\">{{ msg?.payload?.score || \"P1 0 – 0 P2\" }}</div><p>{{ msg?.payload?.detail || \"0 of 5 rounds scored\" }}</p></section></template>",
+    "storeOutMessages": false,
+    "passthru": false,
+    "resendOnRefresh": false,
+    "templateScope": "local",
+    "x": 765,
+    "y": 70,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "rg_bars",
+    "type": "ui-chart",
+    "z": "rg_flow",
+    "group": "rg_group",
+    "name": "Times per round",
+    "label": "Times per round",
+    "order": 2,
+    "chartType": "bar",
+    "category": "series",
+    "categoryType": "property",
+    "xAxisLabel": "Round",
+    "xAxisProperty": "label",
+    "xAxisPropertyType": "property",
+    "xAxisType": "category",
+    "yAxisLabel": "Reaction time (ms)",
+    "yAxisProperty": "value",
+    "yAxisPropertyType": "property",
+    "ymin": "0",
+    "ymax": "",
+    "action": "replace",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 4,
+    "showLegend": true,
+    "removeOlder": 0,
+    "removeOlderUnit": "3600",
+    "removeOlderPoints": "",
+    "colors": [
+      "#007765",
+      "#ce560c",
+      "#335caa"
+    ],
+    "textColor": [
+      "#19362e"
+    ],
+    "textColorDefault": false,
+    "width": "12",
+    "height": "5",
+    "interpolation": "linear",
+    "x": 765,
+    "y": 130,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "rg_history",
+    "type": "ui-table",
+    "z": "rg_flow",
+    "group": "rg_group_history",
+    "name": "Last five games",
+    "label": "Last five games",
+    "order": 1,
+    "width": "12",
+    "height": "0",
+    "maxrows": 5,
+    "passthru": false,
+    "autocols": false,
+    "showSearch": false,
+    "deselect": true,
+    "selectionType": "none",
+    "columns": [
+      {
+        "key": "game",
+        "title": "Game",
+        "type": "text",
+        "align": "start",
+        "sortable": false
+      },
+      {
+        "key": "mode",
+        "title": "Mode",
+        "type": "text",
+        "align": "start",
+        "sortable": false
+      },
+      {
+        "key": "winner",
+        "title": "Winner",
+        "type": "text",
+        "align": "start",
+        "sortable": false
+      },
+      {
+        "key": "score",
+        "title": "P1 – P2",
+        "type": "text",
+        "align": "start",
+        "sortable": false
+      },
+      {
+        "key": "best_ms",
+        "title": "Best (ms)",
+        "type": "text",
+        "align": "start",
+        "sortable": false
+      }
+    ],
+    "mobileBreakpoint": "sm",
+    "mobileBreakpointType": "defaults",
+    "action": "replace",
+    "x": 765,
+    "y": 190,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "rg_trend",
+    "type": "ui-chart",
+    "z": "rg_flow",
+    "group": "rg_group_history",
+    "name": "Duel win difference",
+    "label": "Duel win difference",
+    "order": 2,
+    "chartType": "line",
+    "category": "series",
+    "categoryType": "property",
+    "xAxisLabel": "Completed duels",
+    "xAxisProperty": "label",
+    "xAxisPropertyType": "property",
+    "xAxisType": "category",
+    "yAxisLabel": "P1 wins minus P2 wins",
+    "yAxisProperty": "value",
+    "yAxisPropertyType": "property",
+    "ymin": "",
+    "ymax": "",
+    "action": "replace",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 4,
+    "showLegend": false,
+    "removeOlder": 0,
+    "removeOlderUnit": "3600",
+    "removeOlderPoints": "",
+    "colors": [
+      "#007765",
+      "#ce560c",
+      "#335caa"
+    ],
+    "textColor": [
+      "#19362e"
+    ],
+    "textColorDefault": false,
+    "width": "12",
+    "height": "5",
+    "interpolation": "linear",
+    "x": 765,
+    "y": 250,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "rg_share",
+    "type": "ui-chart",
+    "z": "rg_flow",
+    "group": "rg_group_history",
+    "name": "Duel wins",
+    "label": "Duel wins",
+    "order": 3,
+    "chartType": "pie",
+    "category": "series",
+    "categoryType": "property",
+    "xAxisLabel": "",
+    "xAxisProperty": "label",
+    "xAxisPropertyType": "property",
+    "xAxisType": "radial",
+    "yAxisLabel": "",
+    "yAxisProperty": "value",
+    "yAxisPropertyType": "property",
+    "ymin": "0",
+    "ymax": "",
+    "action": "replace",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 4,
+    "showLegend": true,
+    "removeOlder": 0,
+    "removeOlderUnit": "3600",
+    "removeOlderPoints": "",
+    "colors": [
+      "#007765",
+      "#ce560c",
+      "#335caa"
+    ],
+    "textColor": [
+      "#19362e"
+    ],
+    "textColorDefault": false,
+    "width": "12",
+    "height": "5",
+    "interpolation": "linear",
+    "x": 765,
+    "y": 310,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "rg_claps",
+    "type": "ui-chart",
+    "z": "rg_flow",
+    "group": "rg_group_clap",
+    "name": "Clap times",
+    "label": "Clap times",
+    "order": 2,
+    "chartType": "line",
+    "category": "series",
+    "categoryType": "property",
+    "xAxisLabel": "Round",
+    "xAxisProperty": "label",
+    "xAxisPropertyType": "property",
+    "xAxisType": "category",
+    "yAxisLabel": "Reaction time (ms)",
+    "yAxisProperty": "value",
+    "yAxisPropertyType": "property",
+    "ymin": "0",
+    "ymax": "",
+    "action": "replace",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 4,
+    "showLegend": false,
+    "removeOlder": 0,
+    "removeOlderUnit": "3600",
+    "removeOlderPoints": "",
+    "colors": [
+      "#007765",
+      "#ce560c",
+      "#335caa"
+    ],
+    "textColor": [
+      "#19362e"
+    ],
+    "textColorDefault": false,
+    "width": "12",
+    "height": "5",
+    "interpolation": "linear",
+    "x": 765,
+    "y": 370,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "rg_clap_stats",
+    "type": "ui-template",
+    "z": "rg_flow",
+    "group": "rg_group_clap",
+    "page": "",
+    "ui": "",
+    "name": "Clap best and average",
+    "order": 1,
+    "width": "12",
+    "height": "0",
+    "head": "",
+    "format": "<template><p style=\"padding:12px 18px;font-size:clamp(1.2rem,3vw,2rem);font-weight:650\" aria-live=\"polite\">{{ msg?.payload || \"Best —  ·  Average —\" }}</p></template>",
+    "storeOutMessages": false,
+    "passthru": false,
+    "resendOnRefresh": false,
+    "templateScope": "local",
+    "x": 765,
+    "y": 430,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "rg_clap_table",
+    "type": "ui-table",
+    "z": "rg_flow",
+    "group": "rg_group_clap",
+    "name": "Last five clap games",
+    "label": "Last five clap games",
+    "order": 3,
+    "width": "12",
+    "height": "0",
+    "maxrows": 5,
+    "passthru": false,
+    "autocols": false,
+    "showSearch": false,
+    "deselect": true,
+    "selectionType": "none",
+    "columns": [
+      {
+        "key": "game",
+        "title": "Game",
+        "type": "text",
+        "align": "start",
+        "sortable": false
+      },
+      {
+        "key": "best_ms",
+        "title": "Best (ms)",
+        "type": "text",
+        "align": "start",
+        "sortable": false
+      },
+      {
+        "key": "avg_ms",
+        "title": "Average (ms)",
+        "type": "text",
+        "align": "start",
+        "sortable": false
+      }
+    ],
+    "mobileBreakpoint": "sm",
+    "mobileBreakpointType": "defaults",
+    "action": "replace",
+    "x": 765,
+    "y": 490,
+    "wires": [
+      []
+    ]
   }
 ]

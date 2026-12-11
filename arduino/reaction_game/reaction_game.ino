@@ -6,16 +6,18 @@
 
 // Set a button's ACTIVE_LOW to false for an external pull-down and press to 5V.
 const byte P1_PIN = 2, P2_PIN = 4;
-const bool P1_ACTIVE_LOW = true, P2_ACTIVE_LOW = true;
+const bool P1_ACTIVE_LOW = false, P2_ACTIVE_LOW = false;
 const byte LCD_RS = 12, LCD_E = 11;
 const byte LCD_D4 = 6, LCD_D5 = 7, LCD_D6 = 8, LCD_D7 = 9;
 const byte BUZZER_PIN = 13, LIGHT_PIN = A0, SOUND_PIN = A1;
-const bool ACTIVE_BUZZER = false;  // true for a DC active buzzer; false for a passive piezo
+const bool ACTIVE_BUZZER = true;  // true for a DC active buzzer; false for a passive piezo
 
 const byte ROUNDS = 5;
+const int CLAP_THRESHOLD = 250;  // A1 peak-to-peak ADC counts in a short window.
+const uint32_t CLAP_WINDOW_MS = 15, CLAP_QUIET_MS = 120;
 const uint32_t ROUND_TIMEOUT_MS = 2000;
 const uint32_t NO_PRESS = UINT32_MAX;  // A real press may be sampled at 0 ms.
-const uint32_t DEBOUNCE_MS = 18, RESULT_MS = 1200, BEEP_MS = 90;
+const uint32_t DEBOUNCE_MS = 18, RESULT_MS = 1200, BEEP_MS = 250;
 const uint32_t SOUND_WINDOW_MS = 50, TELEMETRY_MS = 250;
 
 LiquidCrystal lcd(LCD_RS, LCD_E, LCD_D4, LCD_D5, LCD_D6, LCD_D7);
@@ -53,6 +55,9 @@ struct Button {
 Button p1(P1_PIN, P1_ACTIVE_LOW), p2(P2_PIN, P2_ACTIVE_LOW);
 enum GameState { READY, RELEASE_TO_START, WAIT_FOR_CUE, REACT, SHOW_TIMES, FEEDBACK, FINISHED };
 GameState state = READY;
+bool clapMode = false;
+uint32_t clapTotal = 0, clapWindowAt = 0, lastSoundAt = 0;
+int clapMin = 1023, clapMax = 0;
 byte roundsPlayed = 0, roundWinner = 0;
 byte p1Wins = 0, p2Wins = 0;
 uint32_t p1Ms = NO_PRESS, p2Ms = NO_PRESS;
@@ -70,11 +75,19 @@ void screen(const __FlashStringHelper *top, const __FlashStringHelper *bottom) {
   lcd.print(bottom);
 }
 
-void startGame() {
+void menu() {
+  screen(F("Choose game"), F("P1 Duel  P2 Clap"));
+  state = READY;
+}
+
+void startGame(bool useClap) {
+  clapMode = useClap;
+  clapTotal = 0;
   roundsPlayed = p1Wins = p2Wins = 0;
   bestMs = 0;
   randomSeed(micros());  // The player's start time changes the sequence.
-  Serial.println(F("GAME_START"));
+  Serial.println(clapMode ? F("{\"event\":\"game_start\",\"mode\":\"clap\"}") :
+                            F("{\"event\":\"game_start\",\"mode\":\"duel\"}"));
   screen(F("Release buttons"), F("to begin"));
   state = RELEASE_TO_START;
 }
@@ -88,13 +101,23 @@ void prepareRound() {
   lcd.print('/');
   lcd.print(ROUNDS);
   lcd.setCursor(0, 1);
-  lcd.print(F("Wait for beep..."));
+  lcd.print(clapMode ? F("Clap after GO!") : F("Wait for beep..."));
   waitMs = random(2000L, 5001L);
   phaseAt = millis();
   state = WAIT_FOR_CUE;
 }
 
 void giveCue() {
+  if (clapMode) {
+    // A visual cue keeps the game's own buzzer out of the microphone.
+    screen(F("GO!"), F("Clap now"));
+    cueAt = millis();
+    clapMin = 1023;
+    clapMax = 0;
+    clapWindowAt = cueAt;
+    state = REACT;
+    return;
+  }
   cueAt = millis();
   if (ACTIVE_BUZZER) digitalWrite(BUZZER_PIN, HIGH);
   else tone(BUZZER_PIN, 2200);
@@ -143,7 +166,7 @@ void recordRound(byte winner, uint32_t winningMs) {
   if (winner == 1) ++p1Wins;
   else ++p2Wins;
   if (roundsPlayed == 1 || winningMs < bestMs) bestMs = winningMs;
-  Serial.print(F("{\"event\":\"round\",\"round\":"));
+  Serial.print(F("{\"event\":\"round\",\"mode\":\"duel\",\"round\":"));
   Serial.print(roundsPlayed);
   Serial.print(F(",\"winner\":\"P"));
   Serial.print(winner);
@@ -151,11 +174,6 @@ void recordRound(byte winner, uint32_t winningMs) {
   writeJsonTime(p1Ms);
   Serial.print(F(",\"p2_ms\":"));
   writeJsonTime(p2Ms);
-  // Older dashboards read these two winner-only fields.
-  Serial.print(F(",\"player\":\"P"));
-  Serial.print(winner);
-  Serial.print(F("\",\"reaction_ms\":"));
-  Serial.print(winningMs);
   Serial.println('}');
 }
 
@@ -193,7 +211,54 @@ void showRoundResult() {
   feedback();
 }
 
+void clapResult(uint32_t ms) {
+  ++roundsPlayed;
+  clapTotal += ms;
+  if (roundsPlayed == 1 || ms < bestMs) bestMs = ms;
+  lcd.clear();
+  lcd.print(F("Clap round "));
+  lcd.print(roundsPlayed);
+  lcd.setCursor(0, 1);
+  printTime(ms);
+  Serial.print(F("{\"event\":\"round\",\"mode\":\"clap\",\"round\":"));
+  Serial.print(roundsPlayed);
+  Serial.print(F(",\"ms\":"));
+  Serial.print(ms);
+  Serial.println('}');
+  feedback();
+}
+
+bool sampleClap(int value, uint32_t now) {
+  if (now - clapWindowAt >= CLAP_WINDOW_MS) {
+    clapMin = clapMax = value;
+    clapWindowAt = now;
+  }
+  if (value < clapMin) clapMin = value;
+  if (value > clapMax) clapMax = value;
+  if (clapMax - clapMin < CLAP_THRESHOLD) return false;
+  const bool onset = now - lastSoundAt >= CLAP_QUIET_MS;
+  lastSoundAt = now;
+  return onset;
+}
+
 void finishGame() {
+  phaseAt = millis();
+  if (clapMode) {
+    const uint32_t average = (clapTotal + roundsPlayed / 2) / roundsPlayed;
+    lcd.clear();
+    lcd.print(F("Best: "));
+    printTime(bestMs);
+    lcd.setCursor(0, 1);
+    lcd.print(F("Avg: "));
+    printTime(average);
+    Serial.print(F("{\"event\":\"game_end\",\"mode\":\"clap\",\"best_ms\":"));
+    Serial.print(bestMs);
+    Serial.print(F(",\"avg_ms\":"));
+    Serial.print(average);
+    Serial.println('}');
+    state = FINISHED;
+    return;
+  }
   const byte winner = p1Wins > p2Wins ? 1 : 2;  // Five scored rounds, each with a winner.
   lcd.clear();
   lcd.print('P');
@@ -205,7 +270,7 @@ void finishGame() {
   lcd.setCursor(0, 1);
   lcd.print(F("Best: "));
   printTime(bestMs);
-  Serial.print(F("{\"event\":\"game_end\",\"winner\":\"P"));
+  Serial.print(F("{\"event\":\"game_end\",\"mode\":\"duel\",\"winner\":\"P"));
   Serial.print(winner);
   Serial.print(F("\",\"p1_wins\":"));
   Serial.print(p1Wins);
@@ -217,27 +282,38 @@ void finishGame() {
   state = FINISHED;
 }
 
-void updateGame(uint32_t now, bool press1, bool press2) {
+void updateGame(uint32_t now, bool press1, bool press2, bool clap) {
   const bool released = !p1.rawDown && !p1.down && !p2.rawDown && !p2.down;
   switch (state) {
     case READY:
     case FINISHED:
-      if (press1 || press2) startGame();
+      if (press1 || press2) startGame(!press1 && press2);
+      else if (state == FINISHED && now - phaseAt >= 4000) menu();
       break;
     case RELEASE_TO_START:
       if (released) prepareRound();
       break;
     case WAIT_FOR_CUE:
-      if (press1 || press2) {
+      if (clapMode ? clap : (press1 || press2)) {
         Serial.println(F("FALSE_START"));
-        screen(F("Too early!"), F("Release to retry"));
+        screen(F("Too early!"), clapMode ? F("Replay round") : F("Release to retry"));
         feedback();
-      } else if (released && now - phaseAt >= waitMs) {
+      } else if (released && now - phaseAt >= waitMs && (!clapMode || now - lastSoundAt >= CLAP_QUIET_MS)) {
         // Withhold the cue if an early press is still being debounced.
         giveCue();
       }
       break;
     case REACT:
+      if (clapMode) {
+        const uint32_t elapsed = now - cueAt;
+        if (clap && elapsed <= ROUND_TIMEOUT_MS) clapResult(elapsed);
+        else if (elapsed >= ROUND_TIMEOUT_MS) {
+          screen(F("No clap!"), F("Replay round"));
+          Serial.println(F("NO_RESPONSE"));
+          feedback();
+        }
+        break;
+      }
       capturePress(press1, p1.changedAt, p1Ms);
       capturePress(press2, p2.changedAt, p2Ms);
       // Let an edge at the deadline finish debouncing. Later edges still fail capturePress.
@@ -255,14 +331,13 @@ void updateGame(uint32_t now, bool press1, bool press2) {
   }
 }
 
-void sampleSensors(uint32_t now) {
+void sampleSensors(uint32_t now, int value) {
   if (skipBuzzerNoise) {
     // Drop partial microphone windows that overlap the game's own buzzer.
     soundMin = 1023;
     soundMax = 0;
     soundWindowAt = now;
   } else {
-    int value = analogRead(SOUND_PIN);
     if (value < soundMin) soundMin = value;
     if (value > soundMax) soundMax = value;
     if (now - soundWindowAt >= SOUND_WINDOW_MS) {
@@ -298,7 +373,7 @@ void setup() {
   pinMode(BUZZER_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, LOW);
   lcd.begin(16, 2);
-  screen(F("Reaction timer"), F("Press to start"));
+  menu();
   soundWindowAt = reportAt = millis();
   Serial.println(F("READY"));
 }
@@ -308,6 +383,8 @@ void loop() {
   bool press1 = p1.pressed(now);
   bool press2 = p2.pressed(now);
   updateBuzzer(now);
-  updateGame(now, press1, press2);
-  sampleSensors(millis());
+  const int sound = analogRead(SOUND_PIN);
+  const bool clap = clapMode && sampleClap(sound, now);
+  updateGame(now, press1, press2, clap);
+  sampleSensors(now, sound);
 }
