@@ -8,7 +8,7 @@ Play five rounds on an Arduino Uno. For **Duel**, choose P1. Both players press 
 
 ## Tier
 
-Tier 1 target. [20 paired light and microphone readings from the Uno, 11 December 2026](uno-sensor-sample.csv)
+Tier 1 target.
 
 ## Live statistics
 
@@ -16,16 +16,12 @@ Tier 1 target. [20 paired light and microphone readings from the Uno, 11 Decembe
 - **History** shows the last five games and total duel wins per player.
 - **Clap** shows each round’s time so you can compare it with your best and average.
 
-## How to run on Mac
+## How to run
 
-Plug in the Uno, close Arduino Serial Monitor, and run one command from the project folder.
-
-| Setup | Command |
-| --- | --- |
-| Game already on this Uno | `UNO_PORT=/dev/cu.usbmodem1401 /bin/bash Start.command` |
-| First upload | `/bin/bash Upload-and-Play.command` |
-
-Use your board’s USB port if it differs. The launchers install `LiquidCrystal`, `@flowfuse/node-red-dashboard` and `node-red-node-serialport`. Open the [dashboard](http://127.0.0.1:1881/dashboard/reaction).
+1. **Arduino:** open `arduino/reaction_game/reaction_game.ino` in Arduino IDE and install the **LiquidCrystal** library if it asks. Choose **Arduino Uno** and the board's USB port (for example `/dev/cu.usbmodem1401` on a Mac or `COM3` on Windows), then click **Upload**. Close Serial Monitor afterwards, because Node-RED needs the port.
+2. **Node-RED:** install the two nodes listed in [`node-red/NODES.md`](node-red/NODES.md) from **Manage palette**, then import `node-red/flows.json`.
+3. Open the **Uno USB** serial configuration node, set the Uno's port at **9600** baud, and click **Deploy**.
+4. Open the dashboard at `http://127.0.0.1:1880/dashboard/reaction` (1880 is Node-RED's default port).
 
 ## Process and reflection
 
