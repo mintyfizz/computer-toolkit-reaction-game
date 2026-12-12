@@ -1,6 +1,6 @@
 # Arduino reaction game
 
-![Arduino Uno reaction game with the LCD showing P1 Duel and P2 Clap](reaction-game.jpg)
+![Arduino Uno reaction game with the LCD showing P1 Duel and P2 Clap](docs/reaction-game.jpg)
 
 ## Concept
 
