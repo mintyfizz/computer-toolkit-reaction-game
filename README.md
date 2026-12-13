@@ -12,9 +12,9 @@ Tier 1 target.
 
 ## Live statistics
 
-- **Live** shows who won each round, how close the two times were, and each player’s best and average in milliseconds.
-- **History** shows the last five games and total duel wins per player.
-- **Clap** shows each round’s time so you can compare it with your best and average.
+- **Live:** Shows the current score, reaction times, latest winner and false starts. This helps players compare their performance and improve their timing.
+- **History:** Shows the last five games and total duel wins per player. This helps players track their progress and see who performs more consistently.
+- **Clap:** Shows reaction times for each round, along with the best and average times. This helps players identify whether they are getting faster or slower throughout the game.
 
 ## Wiring
 
