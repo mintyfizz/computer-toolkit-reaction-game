@@ -51,3 +51,11 @@ Both buttons connect to 5V when pressed. All components share a common ground.
 ## Process and reflection
 
 The first version only showed the winner. Recording both times made close rounds easier to compare. The buttons needed active-high inputs to match the wiring. Next time I’d check the button readings before writing the scoring logic.
+
+### Plan vs. What Happened
+
+My original plan was to build a simple reaction game with two buttons, a buzzer and an LCD screen. I also wanted to display the results on a Node-RED dashboard. During development, I added a solo clap mode, light detection and game history. These additions made the project more challenging than I originally expected, especially when making everything work together.
+
+### Biggest Problem
+
+The biggest problem was getting the Arduino and Node-RED to communicate correctly. Sometimes the serial connection failed, and the dashboard charts did not update as expected. I had to check the serial port, verify the data sent by the Arduino and adjust how Node-RED processed it. This taught me to test each component separately before combining everything into one working system.
