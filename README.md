@@ -10,6 +10,10 @@ The game is designed for anyone who wants to test their reaction speed, alone or
 
 Tier 1 target.
 
+## Light check
+
+Duel and Clap need a light reading of **200 or higher** on A0 to start. Below 200, the LCD and the Live and Clap dashboards show **light too low**. Increase the light on the sensor, wait for the menu to return, then press P1 or P2 again. If the light drops during a game, you can finish it.
+
 ## Live statistics
 
 - **Live:** Shows the current score, reaction times, latest winner and false starts. This helps players compare their performance and improve their timing.

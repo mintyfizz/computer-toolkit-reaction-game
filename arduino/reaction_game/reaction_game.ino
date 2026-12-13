@@ -8,6 +8,7 @@ const bool P2_ACTIVE_LOW = false;
 const int BUZZER_PIN = 13;
 const bool ACTIVE_BUZZER = true;
 const int LIGHT_PIN = A0;
+const int MIN_LIGHT = 200;
 const int SOUND_PIN = A1;
 
 const int ROUNDS = 5;
@@ -77,12 +78,42 @@ void countRound(int reactionTime) {
   }
 }
 
+int readLightLevel() {
+  analogRead(LIGHT_PIN);
+  int level = analogRead(LIGHT_PIN);
+  analogRead(SOUND_PIN);
+  return level;
+}
+
 void chooseGame() {
+  bool blocked = false;
+  uint32_t lastCheck = millis() - 100;
   bool showingScore = roundsPlayed == ROUNDS;
   uint32_t start = millis();
 
   while (true) {
     readInputs();
+    if (now - lastCheck >= 100 || p1Pressed || p2Pressed) {
+      lastCheck = now;
+      int light = readLightLevel();
+      if (light < MIN_LIGHT) {
+        if (!blocked) {
+          showMessage("light too low", "Need 200 or more");
+          Serial.print(F("LIGHT:"));
+          Serial.println(light);
+        }
+        blocked = true;
+        showingScore = false;
+      } else if (blocked) {
+        blocked = false;
+        showMenu();
+        Serial.print(F("LIGHT:"));
+        Serial.println(light);
+        continue;
+      }
+    }
+
+    if (blocked) continue;
     if (p1Pressed || p2Pressed) break;
     if (showingScore && now - start >= 4000) {
       showMenu();
@@ -441,9 +472,7 @@ void reportSensors(int sound) {
   if (Serial.availableForWrite() < 30) return;
   lastReport = now;
 
-  analogRead(LIGHT_PIN);
-  const int light = analogRead(LIGHT_PIN);
-  analogRead(SOUND_PIN);
+  const int light = readLightLevel();
   Serial.print(F("LIGHT:"));
   Serial.println(light);
   if (loudestSound >= 0) {
