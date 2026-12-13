@@ -1,9 +1,5 @@
-// Reaction game for the Arduino Uno
-// Press P1 for a duel or P2 for the solo clap game.
-
 #include <LiquidCrystal.h>
 
-// Wiring. The two buttons use external pull-down resistors.
 LiquidCrystal lcd(12, 11, 6, 7, 8, 9);
 const int P1_PIN = 2;
 const int P2_PIN = 4;
@@ -14,14 +10,12 @@ const bool ACTIVE_BUZZER = true;
 const int LIGHT_PIN = A0;
 const int SOUND_PIN = A1;
 
-// Game settings. All times are in milliseconds.
 const int ROUNDS = 5;
 const int DEBOUNCE_MS = 18;
 const int TIME_LIMIT_MS = 2000;
 const int CLAP_THRESHOLD = 250;
-const int NO_PRESS = TIME_LIMIT_MS + 1;  // A missed press loses to any valid time.
+const int NO_PRESS = TIME_LIMIT_MS + 1;
 
-// Score and current inputs
 bool clapMode = false;
 int roundsPlayed = 0;
 int p1Wins = 0;
@@ -36,7 +30,6 @@ bool clapped;
 int p1Time;
 int p2Time;
 
-// 1. Start the Arduino and play five valid rounds.
 void setup() {
   Serial.begin(9600);
   lcd.begin(16, 2);
@@ -45,7 +38,6 @@ void setup() {
   Serial.println("READY");
 }
 
-// One trip through loop() plays one complete game.
 void loop() {
   chooseGame();
   resetScore();
@@ -64,7 +56,6 @@ void loop() {
       playDuelRound();
     }
 
-    // Keep reading the sensors while the result is on screen.
     waitWithSensors(1200);
   }
 
@@ -104,7 +95,7 @@ void chooseGame() {
 }
 
 bool startedTooEarly() {
-  uint32_t waitTime = random(2000, 5001);  // Between 2 and 5 seconds.
+  uint32_t waitTime = random(2000, 5001);
   uint32_t start = millis();
 
   while (true) {
@@ -150,6 +141,7 @@ void playClapRound() {
 
   showMessage("GO!", "Clap now");
   uint32_t go = millis();
+  startBuzzer(go);
   startListening(go);
 
   do {
@@ -168,7 +160,6 @@ void playClapRound() {
   Serial.println("NO_RESPONSE");
 }
 
-// A button can take 18 ms to settle. Use the original press time.
 int reactionTime(uint32_t pressedAt, uint32_t go) {
   uint32_t elapsed = pressedAt - go;
   if (elapsed > TIME_LIMIT_MS) return NO_PRESS;
@@ -268,9 +259,6 @@ void showFinalScore() {
   }
 }
 
-// 4. Read the buttons and microphone, and control the buzzer.
-// A mechanical button can bounce. Accept a change after 18 ms, but
-// measure the player's reaction from the instant the change began.
 struct Button {
   int pin;
   bool activeLow;
@@ -333,6 +321,7 @@ SoundWindow roomWindow;
 uint32_t lastLoudSound;
 uint32_t lastReport;
 uint32_t beepStart;
+int beepDuration = 250;
 bool buzzing = false;
 bool ignoreBuzzer = false;
 
@@ -346,7 +335,6 @@ void setupInputs() {
 }
 
 void readInputs() {
-  // Process the game first, then report that sample before reading the next.
   static int sound = -1;
   if (sound >= 0) reportSensors(sound);
 
@@ -366,7 +354,6 @@ void measureButtonTimes() {
   startBuzzer(go);
   showMessage("GO!", "Press now");
 
-  // Use the time of the first stable press, even if a player presses twice.
   do {
     readInputs();
     if (p1Pressed && p1Time == NO_PRESS) p1Time = reactionTime(button1.changedAt, go);
@@ -402,7 +389,11 @@ void startListening(uint32_t go) {
 }
 
 bool detectClap(int sound) {
-  // Look for a sudden change within 15 ms, after 120 ms of quiet.
+  if (ignoreBuzzer) {
+    clapWindow.reset(now);
+    return false;
+  }
+
   if (now - clapWindow.start >= 15) clapWindow.reset(now);
   if (clapWindow.measure(sound) < CLAP_THRESHOLD) 
     return false;
@@ -413,6 +404,11 @@ bool detectClap(int sound) {
 
 void startBuzzer(uint32_t go) {
   beepStart = go;
+  if (clapMode) {
+    beepDuration = 50;
+  } else {
+    beepDuration = 250;
+  }
   if (ACTIVE_BUZZER) digitalWrite(BUZZER_PIN, HIGH);
   else tone(BUZZER_PIN, 2200);
   buzzing = true;
@@ -420,17 +416,15 @@ void startBuzzer(uint32_t go) {
 }
 
 void updateBuzzer() {
-  if (buzzing && now - beepStart >= 250) {
+  if (buzzing && now - beepStart >= beepDuration) {
     if (ACTIVE_BUZZER) digitalWrite(BUZZER_PIN, LOW);
     else noTone(BUZZER_PIN);
     buzzing = false;
   }
-  // Ignore the beep and its echo for an extra 120 ms.
-  if (now - beepStart >= 370) ignoreBuzzer = false;
+  if (now - beepStart >= beepDuration + 120) ignoreBuzzer = false;
 }
 
-// 5. Send the sensor readings and results to Node-RED.
-int loudestSound = -1;  // No complete sound measurement yet. Silence is 0.
+int loudestSound = -1;
 
 void reportSensors(int sound) {
   if (ignoreBuzzer) {
@@ -443,12 +437,10 @@ void reportSensors(int sound) {
     }
   }
 
-  // Leave time for the game if the USB serial buffer is busy.
   if (now - lastReport < 250) return;
   if (Serial.availableForWrite() < 30) return;
   lastReport = now;
 
-  // Discard the first reading after each change of analog pin.
   analogRead(LIGHT_PIN);
   const int light = analogRead(LIGHT_PIN);
   analogRead(SOUND_PIN);
@@ -461,7 +453,6 @@ void reportSensors(int sound) {
   }
 }
 
-// Each event is one JSON line. F() keeps fixed text in the Uno's flash memory.
 void sendGameStart() {
   if (!clapMode) {
     Serial.println(F("{\"event\":\"game_start\",\"mode\":\"duel\"}"));
