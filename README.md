@@ -72,6 +72,12 @@ My original plan was to build a simple reaction game with two buttons, a buzzer 
 
 The biggest problem was getting the Arduino and Node-RED to communicate correctly. Sometimes the serial connection failed, and the dashboard charts did not update as expected. I had to check the serial port, verify the data sent by the Arduino and adjust how Node-RED processed it. This taught me to test each component separately before combining everything into one working system.
 
+### AI Reflection
+
+I used AI to help me understand the wiring of certain components and how to structure my project. It also helped me improve the dashboard and identify some edge cases that needed extra attention, such as false starts, which I struggled with a lot.
+
+Throughout the process, I learned the importance of testing the suggested solutions on the actual hardware and adapting them to my project.
+
 ## Sources
 
 ### Arduino and electronics
