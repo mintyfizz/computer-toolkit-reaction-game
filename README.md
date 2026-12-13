@@ -16,7 +16,7 @@ Duel and Clap need a light reading of **200 or higher** on A0 to start. Below 20
 
 ## Live statistics
 
-- **Live:** Shows the current score, reaction times, latest winner and false starts. This helps players compare their performance and improve their timing.
+- **Live:** Shows the current score, reaction times, latest winner and false starts. This helps players compare their performance and improve their timing. The light gauge shows the raw A0 reading from 0 to 1023. Red means the reading is below 200. Green means there is enough light to start.
 - **History:** Shows the last five games and total duel wins per player. This helps players track their progress and see who performs more consistently.
 - **Clap:** Shows reaction times for each round, along with the best and average times. This helps players identify whether they are getting faster or slower throughout the game.
 

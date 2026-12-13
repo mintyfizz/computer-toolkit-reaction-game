@@ -745,8 +745,8 @@
     "type": "function",
     "name": "Prepare dashboard values",
     "z": "dbe64345d7dda25f",
-    "func": "let data = msg.payload;\nlet rounds = data.rounds;\nlet latest = \"Waiting for a round\";\nif (rounds.length > 0) {\n    let last = rounds[rounds.length - 1];\n    latest = \"Round \" + last.number + \" · \" + last.player + \" · \" + last.ms + \" ms\";\n}\n\nlet light = \"Waiting\";\nif (data.light != null) {\n    light = data.light;\n    if (data.light < 200) {\n        light = \"light too low\";\n    }\n}\n\nlet sound = \"Waiting\";\nif (data.sound != null) {\n    sound = data.sound;\n}\n\nlet samples = [];\nfor (let i = 0; i < data.lightHistory.length; i++) {\n    samples.push({series: \"Light\", label: String(i + 1), value: data.lightHistory[i]});\n}\nreturn [\n    {payload: latest},\n    {payload: data.falseStarts},\n    {payload: light},\n    {payload: sound},\n    {payload: samples, action: \"replace\"}\n];",
-    "outputs": 5,
+    "func": "let data = msg.payload;\nlet rounds = data.rounds;\nlet latest = \"Waiting for a round\";\nif (rounds.length > 0) {\n    let last = rounds[rounds.length - 1];\n    latest = \"Round \" + last.number + \" · \" + last.player + \" · \" + last.ms + \" ms\";\n}\n\nlet light = \"Waiting\";\nif (data.light != null) {\n    light = data.light;\n    if (data.light < 200) {\n        light = \"light too low\";\n    }\n}\n\nlet sound = \"Waiting\";\nif (data.sound != null) {\n    sound = data.sound;\n}\n\nlet samples = [];\nfor (let i = 0; i < data.lightHistory.length; i++) {\n    samples.push({series: \"Light\", label: String(i + 1), value: data.lightHistory[i]});\n}\nlet gauge = null;\nif (typeof data.light === \"number\") {\n    gauge = {payload: data.light};\n}\n\nreturn [\n    {payload: latest},\n    {payload: data.falseStarts},\n    {payload: light},\n    {payload: sound},\n    {payload: samples, action: \"replace\"},\n    gauge\n];",
+    "outputs": 6,
     "x": 770,
     "y": 730,
     "wires": [
@@ -765,6 +765,9 @@
       ],
       [
         "rgwidget10"
+      ],
+      [
+        "rglightgauge"
       ]
     ],
     "initialize": "",
@@ -791,5 +794,49 @@
     "valueType": "msg",
     "style": false,
     "wrapText": true
+  },
+  {
+    "id": "rglightgauge",
+    "type": "ui-gauge",
+    "z": "dbe64345d7dda25f",
+    "name": "Light level A0",
+    "group": "section1",
+    "order": 1,
+    "width": 12,
+    "height": 4,
+    "value": "payload",
+    "valueType": "msg",
+    "gtype": "gauge-half",
+    "gstyle": "needle",
+    "title": "Light level (A0)",
+    "alwaysShowTitle": true,
+    "floatingTitlePosition": "top-left",
+    "units": "",
+    "icon": "",
+    "prefix": "",
+    "suffix": "",
+    "segments": [
+      {
+        "color": "#ce3c35",
+        "from": 0
+      },
+      {
+        "color": "#007765",
+        "from": 200
+      }
+    ],
+    "min": 0,
+    "max": 1023,
+    "sizeThickness": 16,
+    "sizeGap": 2,
+    "sizeKeyThickness": 8,
+    "styleRounded": true,
+    "styleGlow": false,
+    "className": "",
+    "x": 1110,
+    "y": 1050,
+    "wires": [
+      []
+    ]
   }
 ]
