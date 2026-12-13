@@ -18,6 +18,10 @@ Tier 1 target.
 
 ## Wiring
 
+![Tinkercad wiring for the Arduino Uno, LCD, buttons, piezo buzzer and light sensor](docs/tinkercad-wiring.jpg)
+
+The microphone module is missing from the simulation. On the physical board, connect its analog output (AO) to A1.
+
 | Component | Arduino Uno connection |
 | --- | --- |
 | Player 1 button | D2, with a pull-down resistor to GND |
