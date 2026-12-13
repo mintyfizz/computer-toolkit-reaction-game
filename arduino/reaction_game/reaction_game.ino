@@ -1,275 +1,504 @@
-// Five-round reaction game for the classic Arduino / ELEGOO Uno R3.
-// Check these assignments against the board before uploading. D0 and D1 are
-// reserved for USB serial. LCD uses the HD44780 parallel 4-bit interface.
-#include <Arduino.h>
+// Reaction game for the Arduino Uno
+// Press P1 for a duel or P2 for the solo clap game.
+
 #include <LiquidCrystal.h>
 
-// Set a button's ACTIVE_LOW to false for an external pull-down and press to 5V.
-const byte P1_PIN = 2, P2_PIN = 4;
-const bool P1_ACTIVE_LOW = false, P2_ACTIVE_LOW = false;
-const byte LCD_RS = 12, LCD_E = 11;
-const byte LCD_D4 = 6, LCD_D5 = 7, LCD_D6 = 8, LCD_D7 = 9;
-const byte BUZZER_PIN = 13, LIGHT_PIN = A0, SOUND_PIN = A1;
-const bool ACTIVE_BUZZER = true;  // true for a DC active buzzer; false for a passive piezo
+// Wiring. The two buttons use external pull-down resistors.
+LiquidCrystal lcd(12, 11, 6, 7, 8, 9);
+const int P1_PIN = 2;
+const int P2_PIN = 4;
+const bool P1_ACTIVE_LOW = false;
+const bool P2_ACTIVE_LOW = false;
+const int BUZZER_PIN = 13;
+const bool ACTIVE_BUZZER = true;
+const int LIGHT_PIN = A0;
+const int SOUND_PIN = A1;
 
-const byte ROUNDS = 5;
-const int CLAP_THRESHOLD = 250;  // A1 peak-to-peak ADC counts in a short window.
-const uint32_t CLAP_WINDOW_MS = 15, CLAP_QUIET_MS = 120;
-const uint32_t ROUND_TIMEOUT_MS = 2000;
-const uint32_t NO_PRESS = UINT32_MAX;  // A real press may be sampled at 0 ms.
-const uint32_t DEBOUNCE_MS = 18, RESULT_MS = 1200, BEEP_MS = 250;
-const uint32_t SOUND_WINDOW_MS = 50, TELEMETRY_MS = 250;
+// Game settings. All times are in milliseconds.
+const int ROUNDS = 5;
+const int DEBOUNCE_MS = 18;
+const int TIME_LIMIT_MS = 2000;
+const int CLAP_THRESHOLD = 250;
+const int NO_PRESS = TIME_LIMIT_MS + 1;  // A missed press loses to any valid time.
 
-LiquidCrystal lcd(LCD_RS, LCD_E, LCD_D4, LCD_D5, LCD_D6, LCD_D7);
-
-struct Button {
-  byte pin;
-  bool activeLow, rawDown, down;
-  uint32_t changedAt;
-
-  Button(byte inputPin, bool low) : pin(inputPin), activeLow(low) {}
-
-  bool readDown() const {
-    return digitalRead(pin) == (activeLow ? LOW : HIGH);
-  }
-
-  void begin() {
-    pinMode(pin, activeLow ? INPUT_PULLUP : INPUT);
-    rawDown = down = readDown();
-    changedAt = millis();
-  }
-
-  // Debounce the transition but retain the first timestamp of the stable edge.
-  bool pressed(uint32_t now) {
-    bool sample = readDown();
-    if (sample != rawDown) {
-      rawDown = sample;
-      changedAt = now;
-    }
-    if (rawDown == down || now - changedAt < DEBOUNCE_MS) return false;
-    down = rawDown;
-    return down;
-  }
-};
-
-Button p1(P1_PIN, P1_ACTIVE_LOW), p2(P2_PIN, P2_ACTIVE_LOW);
-enum GameState { READY, RELEASE_TO_START, WAIT_FOR_CUE, REACT, SHOW_TIMES, FEEDBACK, FINISHED };
-GameState state = READY;
+// Score and current inputs
 bool clapMode = false;
-uint32_t clapTotal = 0, clapWindowAt = 0, lastSoundAt = 0;
-int clapMin = 1023, clapMax = 0;
-byte roundsPlayed = 0, roundWinner = 0;
-byte p1Wins = 0, p2Wins = 0;
-uint32_t p1Ms = NO_PRESS, p2Ms = NO_PRESS;
-uint32_t bestMs = 0, phaseAt = 0, waitMs = 0, cueAt = 0;
-bool buzzing = false, skipBuzzerNoise = false;
+int roundsPlayed = 0;
+int p1Wins = 0;
+int p2Wins = 0;
+int bestTime = 0;
+int totalClapTime = 0;
 
-uint32_t soundWindowAt = 0, reportAt = 0;
-int soundMin = 1023, soundMax = 0, loudestSwing = 0;
-bool haveSoundWindow = false;
+uint32_t now;
+bool p1Pressed;
+bool p2Pressed;
+bool clapped;
+int p1Time;
+int p2Time;
 
-void screen(const __FlashStringHelper *top, const __FlashStringHelper *bottom) {
+// 1. Start the Arduino and play five valid rounds.
+void setup() {
+  Serial.begin(9600);
+  lcd.begin(16, 2);
+  setupInputs();
+  showMenu();
+  Serial.println("READY");
+}
+
+// One trip through loop() plays one complete game.
+void loop() {
+  chooseGame();
+  resetScore();
+  sendGameStart();
+  showMessage("Release buttons", "to begin");
+
+  while (roundsPlayed < ROUNDS) {
+    waitForRelease();
+    showRoundNumber();
+
+    if (startedTooEarly()) {
+      showFalseStart();
+    } else if (clapMode) {
+      playClapRound();
+    } else {
+      playDuelRound();
+    }
+
+    // Keep reading the sensors while the result is on screen.
+    waitWithSensors(1200);
+  }
+
+  showFinalScore();
+}
+
+void resetScore() {
+  roundsPlayed = 0;
+  p1Wins = 0;
+  p2Wins = 0;
+  bestTime = 0;
+  totalClapTime = 0;
+}
+
+void countRound(int reactionTime) {
+  roundsPlayed++;
+  if (roundsPlayed == 1 || reactionTime < bestTime) {
+    bestTime = reactionTime;
+  }
+}
+
+void chooseGame() {
+  bool showingScore = roundsPlayed == ROUNDS;
+  uint32_t start = millis();
+
+  while (true) {
+    readInputs();
+    if (p1Pressed || p2Pressed) break;
+    if (showingScore && now - start >= 4000) {
+      showMenu();
+      showingScore = false;
+    }
+  }
+
+  clapMode = p2Pressed && !p1Pressed;  
+  randomSeed(micros());
+}
+
+bool startedTooEarly() {
+  uint32_t waitTime = random(2000, 5001);  // Between 2 and 5 seconds.
+  uint32_t start = millis();
+
+  while (true) {
+    readInputs();
+    if (clapMode && clapped) return true;
+    if (!clapMode && (p1Pressed || p2Pressed)) return true;
+
+    if (now - start >= waitTime && buttonsReleased() && roomIsQuiet()) {
+      return false;
+    }
+  }
+}
+
+void playDuelRound() {
+  measureButtonTimes();
+
+  if (p1Time == p2Time) {
+    if (p1Time == NO_PRESS) Serial.println("NO_RESPONSE");
+    else Serial.println("TIE");
+    showBothTimes();
+    if (p1Time == NO_PRESS) showMessage("No response!", "Replay round");
+    else showMessage("Same time!", "Replay round");
+    return;
+  }
+
+  int winner;
+  if (p1Time < p2Time) {
+    winner = 1;
+    p1Wins++;
+  } else {
+    winner = 2;
+    p2Wins++;
+  }
+
+  int winningTime = min(p1Time, p2Time);
+  countRound(winningTime);
+  sendDuelRound(winner);
+  showBothTimes();
+  showWinner(winner, winningTime);
+}
+
+void playClapRound() {
+
+  showMessage("GO!", "Clap now");
+  uint32_t go = millis();
+  startListening(go);
+
+  do {
+    readInputs();
+    uint32_t reactionTime = now - go;
+    if (clapped && reactionTime <= TIME_LIMIT_MS) {
+      countRound(reactionTime);
+      totalClapTime += reactionTime;
+      showClapTime(reactionTime);
+      sendClapRound(reactionTime);
+      return;
+    }
+  } while (now - go < TIME_LIMIT_MS);
+
+  showMessage("No clap!", "Replay round");
+  Serial.println("NO_RESPONSE");
+}
+
+// A button can take 18 ms to settle. Use the original press time.
+int reactionTime(uint32_t pressedAt, uint32_t go) {
+  uint32_t elapsed = pressedAt - go;
+  if (elapsed > TIME_LIMIT_MS) return NO_PRESS;
+  return elapsed;
+}
+
+
+void showMessage(const char *top, const char *bottom) {
   lcd.clear();
   lcd.print(top);
   lcd.setCursor(0, 1);
   lcd.print(bottom);
 }
 
-void menu() {
-  screen(F("Choose game"), F("P1 Duel  P2 Clap"));
-  state = READY;
+void showMenu() {
+  showMessage("Choose game", "P1 Duel  P2 Clap");
 }
 
-void startGame(bool useClap) {
-  clapMode = useClap;
-  clapTotal = 0;
-  roundsPlayed = p1Wins = p2Wins = 0;
-  bestMs = 0;
-  randomSeed(micros());  // The player's start time changes the sequence.
-  Serial.println(clapMode ? F("{\"event\":\"game_start\",\"mode\":\"clap\"}") :
-                            F("{\"event\":\"game_start\",\"mode\":\"duel\"}"));
-  screen(F("Release buttons"), F("to begin"));
-  state = RELEASE_TO_START;
-}
-
-void prepareRound() {
-  p1Ms = p2Ms = NO_PRESS;
-  roundWinner = 0;
+void showRoundNumber() {
   lcd.clear();
-  lcd.print(F("Round "));
+  lcd.print("Round ");
   lcd.print(roundsPlayed + 1);
   lcd.print('/');
   lcd.print(ROUNDS);
   lcd.setCursor(0, 1);
-  lcd.print(clapMode ? F("Clap after GO!") : F("Wait for beep..."));
-  waitMs = random(2000L, 5001L);
-  phaseAt = millis();
-  state = WAIT_FOR_CUE;
+  if (clapMode) lcd.print("Clap after GO!");
+  else lcd.print("Wait for beep...");
 }
 
-void giveCue() {
-  if (clapMode) {
-    // A visual cue keeps the game's own buzzer out of the microphone.
-    screen(F("GO!"), F("Clap now"));
-    cueAt = millis();
-    clapMin = 1023;
-    clapMax = 0;
-    clapWindowAt = cueAt;
-    state = REACT;
-    return;
+void showFalseStart() {
+  Serial.println("FALSE_START");
+  if (clapMode) showMessage("Too early!", "Replay round");
+  else showMessage("Too early!", "Release to retry");
+}
+
+void printTime(int timeMs) {
+  if (timeMs == NO_PRESS) {
+    lcd.print("--");
+  } else {
+    lcd.print(timeMs);
+    lcd.print(" ms");
   }
-  cueAt = millis();
+}
+
+void showBothTimes() {
+  lcd.clear();
+  lcd.print("P1: ");
+  printTime(p1Time);
+  lcd.setCursor(0, 1);
+  lcd.print("P2: ");
+  printTime(p2Time);
+  waitWithSensors(1200);
+}
+
+void showWinner(int winner, int winningTime) {
+  lcd.clear();
+  lcd.print("Round ");
+  lcd.print(roundsPlayed);
+  lcd.print(": P");
+  lcd.print(winner);
+  lcd.print(" wins");
+  lcd.setCursor(0, 1);
+  printTime(winningTime);
+}
+
+void showClapTime(int timeMs) {
+  lcd.clear();
+  lcd.print("Clap round ");
+  lcd.print(roundsPlayed);
+  lcd.setCursor(0, 1);
+  printTime(timeMs);
+}
+
+void showFinalScore() {
+  lcd.clear();
+  if (clapMode) {
+    int average = round((float)totalClapTime / ROUNDS);
+    lcd.print("Best: ");
+    printTime(bestTime);
+    lcd.setCursor(0, 1);
+    lcd.print("Avg: ");
+    printTime(average);
+    sendClapScore(average);
+  } else {
+    int winner = 1;
+    if (p2Wins > p1Wins) winner = 2;
+    lcd.print('P');
+    lcd.print(winner);
+    lcd.print(" wins game ");
+    lcd.print(max(p1Wins, p2Wins));
+    lcd.print('-');
+    lcd.print(min(p1Wins, p2Wins));
+    lcd.setCursor(0, 1);
+    lcd.print("Best: ");
+    printTime(bestTime);
+    sendDuelScore(winner);
+  }
+}
+
+// 4. Read the buttons and microphone, and control the buzzer.
+// A mechanical button can bounce. Accept a change after 18 ms, but
+// measure the player's reaction from the instant the change began.
+struct Button {
+  int pin;
+  bool activeLow;
+  bool rawDown;
+  bool stableDown;
+  uint32_t changedAt;
+
+  bool isDown() {
+    if (activeLow) return digitalRead(pin) == LOW;
+    return digitalRead(pin) == HIGH;
+  }
+
+  void begin(int buttonPin, bool usePullup) {
+    pin = buttonPin;
+    activeLow = usePullup;
+    if (usePullup) pinMode(pin, INPUT_PULLUP);
+    else pinMode(pin, INPUT);
+    rawDown = isDown();
+    stableDown = rawDown;
+    changedAt = millis();
+  }
+
+  bool newPress() {
+    bool down = isDown();
+    if (down != rawDown) {
+      rawDown = down;
+      changedAt = now;
+    }
+    if (now - changedAt < DEBOUNCE_MS) return false;
+    if (rawDown == stableDown) return false;
+
+    stableDown = rawDown;
+    return stableDown;
+  }
+};
+
+Button button1;
+Button button2;
+
+struct SoundWindow {
+  uint32_t start = 0;
+  int lowest = 1023;
+  int highest = 0;
+
+  void reset(uint32_t timeMs) {
+    start = timeMs;
+    lowest = 1023;
+    highest = 0;
+  }
+
+  int measure(int sound) {
+    lowest = min(lowest, sound);
+    highest = max(highest, sound);
+    return highest - lowest;
+  }
+};
+
+SoundWindow clapWindow;
+SoundWindow roomWindow;
+uint32_t lastLoudSound;
+uint32_t lastReport;
+uint32_t beepStart;
+bool buzzing = false;
+bool ignoreBuzzer = false;
+
+void setupInputs() {
+  button1.begin(P1_PIN, P1_ACTIVE_LOW);
+  button2.begin(P2_PIN, P2_ACTIVE_LOW);
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+  lastReport = millis();
+  roomWindow.reset(lastReport);
+}
+
+void readInputs() {
+  // Process the game first, then report that sample before reading the next.
+  static int sound = -1;
+  if (sound >= 0) reportSensors(sound);
+
+  now = millis();
+  p1Pressed = button1.newPress();
+  p2Pressed = button2.newPress();
+  updateBuzzer();
+
+  sound = analogRead(SOUND_PIN);
+  clapped = clapMode && detectClap(sound);
+}
+
+void measureButtonTimes() {
+  p1Time = NO_PRESS;
+  p2Time = NO_PRESS;
+  uint32_t go = millis();
+  startBuzzer(go);
+  showMessage("GO!", "Press now");
+
+  // Use the time of the first stable press, even if a player presses twice.
+  do {
+    readInputs();
+    if (p1Pressed && p1Time == NO_PRESS) p1Time = reactionTime(button1.changedAt, go);
+    if (p2Pressed && p2Time == NO_PRESS) p2Time = reactionTime(button2.changedAt, go);
+    if (p1Time != NO_PRESS && p2Time != NO_PRESS) break;
+  } while (now - go < TIME_LIMIT_MS + DEBOUNCE_MS);
+}
+
+bool buttonsReleased() {
+  return !button1.rawDown && !button1.stableDown &&
+         !button2.rawDown && !button2.stableDown;
+}
+
+void waitForRelease() {
+  while (!buttonsReleased()) {
+    readInputs();
+  }
+}
+
+void waitWithSensors(uint32_t duration) {
+  uint32_t start = millis();
+  do {
+    readInputs();
+  } while (now - start < duration);
+}
+
+bool roomIsQuiet() {
+  return !clapMode || now - lastLoudSound >= 120;
+}
+
+void startListening(uint32_t go) {
+  clapWindow.reset(go);
+}
+
+bool detectClap(int sound) {
+  // Look for a sudden change within 15 ms, after 120 ms of quiet.
+  if (now - clapWindow.start >= 15) clapWindow.reset(now);
+  if (clapWindow.measure(sound) < CLAP_THRESHOLD) 
+    return false;
+  bool newClap = roomIsQuiet();
+  lastLoudSound = now;
+  return newClap;
+}
+
+void startBuzzer(uint32_t go) {
+  beepStart = go;
   if (ACTIVE_BUZZER) digitalWrite(BUZZER_PIN, HIGH);
   else tone(BUZZER_PIN, 2200);
-  buzzing = skipBuzzerNoise = true;
-  screen(F("GO!"), F("Press now"));
-  state = REACT;
+  buzzing = true;
+  ignoreBuzzer = true;
 }
 
-void updateBuzzer(uint32_t now) {
-  if (buzzing && now - cueAt >= BEEP_MS) {
+void updateBuzzer() {
+  if (buzzing && now - beepStart >= 250) {
     if (ACTIVE_BUZZER) digitalWrite(BUZZER_PIN, LOW);
     else noTone(BUZZER_PIN);
     buzzing = false;
   }
-  if (skipBuzzerNoise && now - cueAt >= BEEP_MS + 120) {
-    skipBuzzerNoise = false;
-  }
+  // Ignore the beep and its echo for an extra 120 ms.
+  if (now - beepStart >= 370) ignoreBuzzer = false;
 }
 
-void feedback() {
-  phaseAt = millis();
-  state = FEEDBACK;
-}
+// 5. Send the sensor readings and results to Node-RED.
+int loudestSound = -1;  // No complete sound measurement yet. Silence is 0.
 
-void printTime(uint32_t timeMs) {
-  if (timeMs == NO_PRESS) {
-    lcd.print(F("--"));
+void reportSensors(int sound) {
+  if (ignoreBuzzer) {
+    roomWindow.reset(now);
   } else {
-    lcd.print(timeMs);
-    lcd.print(F(" ms"));
+    const int level = roomWindow.measure(sound);
+    if (now - roomWindow.start >= 50) {
+      loudestSound = max(loudestSound, level);
+      roomWindow.reset(now);
+    }
+  }
+
+  // Leave time for the game if the USB serial buffer is busy.
+  if (now - lastReport < 250) return;
+  if (Serial.availableForWrite() < 30) return;
+  lastReport = now;
+
+  // Discard the first reading after each change of analog pin.
+  analogRead(LIGHT_PIN);
+  const int light = analogRead(LIGHT_PIN);
+  analogRead(SOUND_PIN);
+  Serial.print(F("LIGHT:"));
+  Serial.println(light);
+  if (loudestSound >= 0) {
+    Serial.print(F("SOUND:"));
+    Serial.println(loudestSound);
+    loudestSound = -1;
   }
 }
 
-void writeJsonTime(uint32_t timeMs) {
-  if (timeMs == NO_PRESS) Serial.print(F("null"));
-  else Serial.print(timeMs);
+// Each event is one JSON line. F() keeps fixed text in the Uno's flash memory.
+void sendGameStart() {
+  if (!clapMode) {
+    Serial.println(F("{\"event\":\"game_start\",\"mode\":\"duel\"}"));
+  } else {
+    Serial.println(F("{\"event\":\"game_start\",\"mode\":\"clap\"}"));
+  }
 }
 
-void capturePress(bool pressed, uint32_t edgeAt, uint32_t &firstMs) {
-  const uint32_t elapsed = edgeAt - cueAt;
-  if (pressed && firstMs == NO_PRESS && elapsed <= ROUND_TIMEOUT_MS) firstMs = elapsed;
+void sendTime(int timeMs) {
+  if (timeMs == NO_PRESS) {
+    Serial.print(F("null"));
+  } else {
+    Serial.print(timeMs);
+  }
 }
 
-void recordRound(byte winner, uint32_t winningMs) {
-  ++roundsPlayed;
-  if (winner == 1) ++p1Wins;
-  else ++p2Wins;
-  if (roundsPlayed == 1 || winningMs < bestMs) bestMs = winningMs;
+void sendDuelRound(int winner) {
   Serial.print(F("{\"event\":\"round\",\"mode\":\"duel\",\"round\":"));
   Serial.print(roundsPlayed);
   Serial.print(F(",\"winner\":\"P"));
   Serial.print(winner);
   Serial.print(F("\",\"p1_ms\":"));
-  writeJsonTime(p1Ms);
+  sendTime(p1Time);
   Serial.print(F(",\"p2_ms\":"));
-  writeJsonTime(p2Ms);
+  sendTime(p2Time);
   Serial.println('}');
 }
 
-void showTimes() {
-  // NO_PRESS is larger than every valid time, so one reply wins by default.
-  if (p1Ms != p2Ms) {
-    roundWinner = p1Ms < p2Ms ? 1 : 2;
-    recordRound(roundWinner, roundWinner == 1 ? p1Ms : p2Ms);
-  } else {
-    Serial.println(p1Ms == NO_PRESS ? F("NO_RESPONSE") : F("TIE"));
-  }
-  lcd.clear();
-  lcd.print(F("P1: "));
-  printTime(p1Ms);
-  lcd.setCursor(0, 1);
-  lcd.print(F("P2: "));
-  printTime(p2Ms);
-  phaseAt = millis();
-  state = SHOW_TIMES;
-}
-
-void showRoundResult() {
-  if (!roundWinner) {
-    screen(p1Ms == NO_PRESS ? F("No response!") : F("Same time!"), F("Replay round"));
-  } else {
-    lcd.clear();
-    lcd.print(F("Round "));
-    lcd.print(roundsPlayed);
-    lcd.print(F(": P"));
-    lcd.print(roundWinner);
-    lcd.print(F(" wins"));
-    lcd.setCursor(0, 1);
-    printTime(roundWinner == 1 ? p1Ms : p2Ms);
-  }
-  feedback();
-}
-
-void clapResult(uint32_t ms) {
-  ++roundsPlayed;
-  clapTotal += ms;
-  if (roundsPlayed == 1 || ms < bestMs) bestMs = ms;
-  lcd.clear();
-  lcd.print(F("Clap round "));
-  lcd.print(roundsPlayed);
-  lcd.setCursor(0, 1);
-  printTime(ms);
+void sendClapRound(int timeMs) {
   Serial.print(F("{\"event\":\"round\",\"mode\":\"clap\",\"round\":"));
   Serial.print(roundsPlayed);
   Serial.print(F(",\"ms\":"));
-  Serial.print(ms);
+  Serial.print(timeMs);
   Serial.println('}');
-  feedback();
 }
 
-bool sampleClap(int value, uint32_t now) {
-  if (now - clapWindowAt >= CLAP_WINDOW_MS) {
-    clapMin = clapMax = value;
-    clapWindowAt = now;
-  }
-  if (value < clapMin) clapMin = value;
-  if (value > clapMax) clapMax = value;
-  if (clapMax - clapMin < CLAP_THRESHOLD) return false;
-  const bool onset = now - lastSoundAt >= CLAP_QUIET_MS;
-  lastSoundAt = now;
-  return onset;
-}
-
-void finishGame() {
-  phaseAt = millis();
-  if (clapMode) {
-    const uint32_t average = (clapTotal + roundsPlayed / 2) / roundsPlayed;
-    lcd.clear();
-    lcd.print(F("Best: "));
-    printTime(bestMs);
-    lcd.setCursor(0, 1);
-    lcd.print(F("Avg: "));
-    printTime(average);
-    Serial.print(F("{\"event\":\"game_end\",\"mode\":\"clap\",\"best_ms\":"));
-    Serial.print(bestMs);
-    Serial.print(F(",\"avg_ms\":"));
-    Serial.print(average);
-    Serial.println('}');
-    state = FINISHED;
-    return;
-  }
-  const byte winner = p1Wins > p2Wins ? 1 : 2;  // Five scored rounds, each with a winner.
-  lcd.clear();
-  lcd.print('P');
-  lcd.print(winner);
-  lcd.print(F(" wins game "));
-  lcd.print(winner == 1 ? p1Wins : p2Wins);
-  lcd.print('-');
-  lcd.print(winner == 1 ? p2Wins : p1Wins);
-  lcd.setCursor(0, 1);
-  lcd.print(F("Best: "));
-  printTime(bestMs);
+void sendDuelScore(int winner) {
   Serial.print(F("{\"event\":\"game_end\",\"mode\":\"duel\",\"winner\":\"P"));
   Serial.print(winner);
   Serial.print(F("\",\"p1_wins\":"));
@@ -277,114 +506,14 @@ void finishGame() {
   Serial.print(F(",\"p2_wins\":"));
   Serial.print(p2Wins);
   Serial.print(F(",\"best_ms\":"));
-  Serial.print(bestMs);
+  Serial.print(bestTime);
   Serial.println('}');
-  state = FINISHED;
 }
 
-void updateGame(uint32_t now, bool press1, bool press2, bool clap) {
-  const bool released = !p1.rawDown && !p1.down && !p2.rawDown && !p2.down;
-  switch (state) {
-    case READY:
-    case FINISHED:
-      if (press1 || press2) startGame(!press1 && press2);
-      else if (state == FINISHED && now - phaseAt >= 4000) menu();
-      break;
-    case RELEASE_TO_START:
-      if (released) prepareRound();
-      break;
-    case WAIT_FOR_CUE:
-      if (clapMode ? clap : (press1 || press2)) {
-        Serial.println(F("FALSE_START"));
-        screen(F("Too early!"), clapMode ? F("Replay round") : F("Release to retry"));
-        feedback();
-      } else if (released && now - phaseAt >= waitMs && (!clapMode || now - lastSoundAt >= CLAP_QUIET_MS)) {
-        // Withhold the cue if an early press is still being debounced.
-        giveCue();
-      }
-      break;
-    case REACT:
-      if (clapMode) {
-        const uint32_t elapsed = now - cueAt;
-        if (clap && elapsed <= ROUND_TIMEOUT_MS) clapResult(elapsed);
-        else if (elapsed >= ROUND_TIMEOUT_MS) {
-          screen(F("No clap!"), F("Replay round"));
-          Serial.println(F("NO_RESPONSE"));
-          feedback();
-        }
-        break;
-      }
-      capturePress(press1, p1.changedAt, p1Ms);
-      capturePress(press2, p2.changedAt, p2Ms);
-      // Let an edge at the deadline finish debouncing. Later edges still fail capturePress.
-      if ((p1Ms != NO_PRESS && p2Ms != NO_PRESS) ||
-          now - cueAt >= ROUND_TIMEOUT_MS + DEBOUNCE_MS) showTimes();
-      break;
-    case SHOW_TIMES:
-      if (now - phaseAt >= RESULT_MS) showRoundResult();
-      break;
-    case FEEDBACK:
-      if (now - phaseAt < RESULT_MS) break;
-      if (roundsPlayed == ROUNDS) finishGame();
-      else if (released) prepareRound();
-      break;
-  }
-}
-
-void sampleSensors(uint32_t now, int value) {
-  if (skipBuzzerNoise) {
-    // Drop partial microphone windows that overlap the game's own buzzer.
-    soundMin = 1023;
-    soundMax = 0;
-    soundWindowAt = now;
-  } else {
-    if (value < soundMin) soundMin = value;
-    if (value > soundMax) soundMax = value;
-    if (now - soundWindowAt >= SOUND_WINDOW_MS) {
-      int swing = soundMax - soundMin;
-      if (swing > loudestSwing) loudestSwing = swing;
-      haveSoundWindow = true;
-      soundMin = 1023;
-      soundMax = 0;
-      soundWindowAt = now;
-    }
-  }
-
-  // Prioritize gameplay. Defer telemetry if the USB serial buffer is busy.
-  if (now - reportAt < TELEMETRY_MS || Serial.availableForWrite() < 30) return;
-  reportAt = now;
-  analogRead(LIGHT_PIN);
-  int light = analogRead(LIGHT_PIN);
-  analogRead(SOUND_PIN);  // Settle the ADC after changing channels.
-  Serial.print(F("LIGHT:"));
-  Serial.println(light);
-  if (haveSoundWindow) {
-    Serial.print(F("SOUND:"));
-    Serial.println(loudestSwing);
-    haveSoundWindow = false;
-    loudestSwing = 0;
-  }
-}
-
-void setup() {
-  Serial.begin(9600);
-  p1.begin();
-  p2.begin();
-  pinMode(BUZZER_PIN, OUTPUT);
-  digitalWrite(BUZZER_PIN, LOW);
-  lcd.begin(16, 2);
-  menu();
-  soundWindowAt = reportAt = millis();
-  Serial.println(F("READY"));
-}
-
-void loop() {
-  uint32_t now = millis();
-  bool press1 = p1.pressed(now);
-  bool press2 = p2.pressed(now);
-  updateBuzzer(now);
-  const int sound = analogRead(SOUND_PIN);
-  const bool clap = clapMode && sampleClap(sound, now);
-  updateGame(now, press1, press2, clap);
-  sampleSensors(now, sound);
+void sendClapScore(int averageMs) {
+  Serial.print(F("{\"event\":\"game_end\",\"mode\":\"clap\",\"best_ms\":"));
+  Serial.print(bestTime);
+  Serial.print(F(",\"avg_ms\":"));
+  Serial.print(averageMs);
+  Serial.println('}');
 }
