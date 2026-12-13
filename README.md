@@ -74,7 +74,7 @@ The biggest problem was getting the Arduino and Node-RED to communicate correctl
 
 ### AI Reflection
 
-I used AI to help me understand the wiring of certain components and how to structure my project. It also helped me improve the dashboard and identify some edge cases that needed extra attention, such as false starts, which I struggled with a lot.
+I used Codex to help me understand the wiring of certain components and how to structure my project. It also helped me improve the dashboard and identify some edge cases that needed extra attention, such as false starts, which I struggled with a lot.
 
 Throughout the process, I learned the importance of testing the suggested solutions on the actual hardware and adapting them to my project.
 
