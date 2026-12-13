@@ -36,7 +36,7 @@ Both buttons connect to 5V when pressed. All components share a common ground.
 ## How to run
 
 1. **Arduino:** open `arduino/reaction_game/reaction_game.ino` in Arduino IDE and install the **LiquidCrystal** library if it asks. Choose **Arduino Uno** and the board's USB port (for example `/dev/cu.usbmodem1401` on a Mac or `COM3` on Windows), then click **Upload**. Close Serial Monitor afterwards, because Node-RED needs the port.
-2. **Node-RED:** install the two nodes listed in [`node-red/NODES.md`](node-red/NODES.md) from **Manage palette**, then import `node-red/flows.json`.
+2. **Node-RED:** install `@flowfuse/node-red-dashboard` and `node-red-node-serialport` from **Manage palette**, then import `node-red/flows.json`.
 3. Open the **Uno USB** serial configuration node, set the Uno's port at **9600** baud, and click **Deploy**.
 4. Open the dashboard at `http://127.0.0.1:1880/dashboard/reaction` (1880 is Node-RED's default port).
 
