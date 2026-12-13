@@ -4,7 +4,7 @@
 
 ## Concept
 
-Play five rounds on an Arduino Uno. For **Duel**, choose P1. Both players press their own button after the beep. For **Clap**, choose P2 and clap when the LCD shows **GO!**. An early reaction repeats the round.
+The game is designed for anyone who wants to test their reaction speed, alone or with another player. The collected data allows players to compare their results and track their progress over time.
 
 ## Tier
 
