@@ -13,8 +13,8 @@ const int SOUND_PIN = A1;
 
 const int ROUNDS = 5;
 const int DEBOUNCE_MS = 18;
-const int TIME_LIMIT_MS = 2000;
-const int CLAP_THRESHOLD = 250;
+const int TIME_LIMIT_MS = 2000;  // Two seconds to react after GO.
+const int CLAP_THRESHOLD = 250;  // Minimum change in the mic reading over 15 ms.
 const int NO_PRESS = TIME_LIMIT_MS + 1;
 
 bool clapMode = false;
@@ -39,6 +39,7 @@ void setup() {
   Serial.println("READY");
 }
 
+// False starts and retries don't count towards the five rounds.
 void loop() {
   chooseGame();
   resetScore();
@@ -85,6 +86,7 @@ int readLightLevel() {
   return level;
 }
 
+// P1 starts Duel and P2 starts Clap once there is enough light.
 void chooseGame() {
   bool blocked = false;
   uint32_t lastCheck = millis() - 100;
@@ -140,6 +142,7 @@ bool startedTooEarly() {
   }
 }
 
+// Duel: replay the round if both times match or nobody presses.
 void playDuelRound() {
   measureButtonTimes();
 
@@ -168,6 +171,7 @@ void playDuelRound() {
   showWinner(winner, winningTime);
 }
 
+// Clap: start the timer at GO, even while the beep is playing.
 void playClapRound() {
 
   showMessage("GO!", "Clap now");
@@ -198,6 +202,7 @@ int reactionTime(uint32_t pressedAt, uint32_t go) {
 }
 
 
+// LCD messages and results
 void showMessage(const char *top, const char *bottom) {
   lcd.clear();
   lcd.print(top);
@@ -290,6 +295,7 @@ void showFinalScore() {
   }
 }
 
+// Wait for the button to settle, but keep the time of the first press.
 struct Button {
   int pin;
   bool activeLow;
@@ -419,6 +425,7 @@ void startListening(uint32_t go) {
   clapWindow.reset(go);
 }
 
+// Ignore the buzzer and its echo so they don't count as a clap.
 bool detectClap(int sound) {
   if (ignoreBuzzer) {
     clapWindow.reset(now);
@@ -457,6 +464,7 @@ void updateBuzzer() {
 
 int loudestSound = -1;
 
+// Send light and sound readings to Node-RED every quarter second.
 void reportSensors(int sound) {
   if (ignoreBuzzer) {
     roomWindow.reset(now);
@@ -482,6 +490,7 @@ void reportSensors(int sound) {
   }
 }
 
+// Game events for the Node-RED scoreboard
 void sendGameStart() {
   if (!clapMode) {
     Serial.println(F("{\"event\":\"game_start\",\"mode\":\"duel\"}"));
